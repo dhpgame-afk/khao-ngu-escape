@@ -114,7 +114,7 @@
 
 ## Progress (อัปเดตทุก session)
 - อัปเดตล่าสุด: 2026-11-14
-- งานล่าสุด (2026-11-14): เปลี่ยนชื่อโปรเจกต์ Rojo (`default.project.json` → `name`) จาก `KhaoNguEscape` เป็น `จำลองแขนกล IN Roblox` ตามที่เจ้าของสั่ง · JSON ถูกต้อง · **ยังไม่ได้ rojo build/serve** เพราะเครื่องนี้ไม่มี rojo (ไม่พบ `%USERPROFILE%\.rokit`) · ต้องลอง Connect ใน Studio
+- งานล่าสุด (2026-11-14): เปลี่ยนชื่อโปรเจกต์ Rojo (`default.project.json` → `name`) จาก `KhaoNguEscape` เป็น `จำลองแขนกล IN Roblox` ตามที่เจ้าของสั่ง · JSON ถูกต้อง · ติดตั้ง Rokit 1.2.0 ใหม่ (rojo 7.7.1 / selene / StyLua) · `rojo build` ผ่าน · selene 0 error · **ยังไม่ได้ลอง Connect ใน Studio**
 - งานล่าสุดที่ทำเสร็จ: เก็บ requirement · wireframe · โครง Rojo · Config · PlayerData (DataStore) · Shop · heightmap เขางูเข้า Studio แล้ว · จุด MapMarkers · ชุด 2 (เลือด/ล้ม/ชุบ · อาวุธ · HUD มือถือ · ลิง)
 - งานล่าสุด (2026-10-28):
   - เจ้าของลองชุด 2 ใน Studio (Play เดี่ยว): ยิง/เปลี่ยนแม็ก/ประทัดใช้ได้ · แก้ HUD (ขอบปุ่มทับตัวหนังสือ · แถบเลือดโดนปุ่ม Roblox บัง) ผ่านแล้ว

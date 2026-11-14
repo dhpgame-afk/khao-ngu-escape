@@ -40,7 +40,7 @@
 - เจ้าของยังไม่เคยทำเกม — อธิบายเป็นขั้น ๆ และบอกปุ่มใน Studio ให้ชัด
 
 - Selene 0.32.0 + StyLua 2.6.0 รันได้แล้ว (2026-10-28 · ก่อนหน้านี้ Windows เคยบล็อก Selene) — รัน `selene src` ทุกครั้งก่อนส่ง auditor · Selene ไม่ตรวจว่าฟิลด์ของโมดูลมีจริง ต้อง grep เอง
-- 2026-11-14 ไม่พบ rojo/rokit บนเครื่องนี้แล้ว (`%USERPROFILE%\.rokit` หายไป) — ถ้าต้อง build/serve ต้องขอเจ้าของติดตั้ง Rokit ใหม่ แล้วรัน `rokit install`
+- 2026-11-14 `%USERPROFILE%\.rokit` เคยหายไป → ติดตั้งใหม่ (เจ้าของสั่ง): Rokit 1.2.0 zip ทางการจาก GitHub rojo-rbx/rokit → `rokit.exe self-install` → `rokit trust` 3 เครื่องมือ → `rokit install` · rojo 7.7.1 build ชื่อใหม่ผ่าน · selene 0 error · ถ้าหายอีกให้ทำวิธีเดิม
 - Rokit อยู่ที่ `%USERPROFILE%\.rokit\bin` (เพิ่มใน PATH ของผู้ใช้แล้ว — terminal ที่เปิดก่อนติดตั้งต้องเปิดใหม่) · เพิ่มเครื่องมือใหม่ต้อง `rokit trust <owner/repo>` ก่อน `rokit add` เพราะ add ถามยืนยันแบบโต้ตอบ
 - ปลั๊กอิน Rojo ติดตั้งด้วย `rojo plugin install` → `%LOCALAPPDATA%\Roblox\Plugins\RojoManagedPlugin.rbxm` · ต้องปิดเปิด Studio ใหม่ถึงจะเห็น
 
