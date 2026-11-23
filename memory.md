@@ -48,9 +48,6 @@
 - เพิ่มฟิลด์ในข้อมูลที่เซฟต้อง bump `dataVersion` + เขียน migration เสมอ (migrate ทิ้งฟิลด์ที่ไม่รู้จัก)
 - StreamingEnabled ตั้งผ่าน Rojo ไม่ได้ (ไม่แมป Workspace เพื่อไม่ทับแมพ) — เจ้าของต้องติ๊กเองใน Studio
 
-- GitHub: repo อยู่ที่บัญชี dhpgame-afk · **2026-11-04 เจ้าของสั่งล็อกเอาท์ dhpgame-afk แล้ว** (ทั้ง gh และ Git Credential Manager) เหลือแค่ Trr-ai-training ใน gh — จะ push ต้องให้เจ้าของล็อกอิน dhpgame-afk ใหม่เอง (`gh auth login`) ห้ามใส่รหัสแทน · ตรวจด้วย `gh auth status`
-- git ของโปรเจกต์นี้ตั้งชื่อผู้ commit เป็น dhpgame-afk (อีเมล noreply ของ GitHub) เฉพาะ repo นี้ ไม่แตะค่ากลางของเครื่อง
-
 ## สรุปย่อของเก่า
 - (ยังไม่มี)
 
