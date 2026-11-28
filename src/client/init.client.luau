@@ -12,6 +12,7 @@ local RescueUi = require(script.RescueUi)
 local NavMap = require(script.NavMap)
 local ResultsUi = require(script.ResultsUi)
 local ButtonSettings = require(script.ButtonSettings)
+local Pose = require(script.Pose)
 local AdminPanel = require(script.AdminPanel)
 
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -21,9 +22,10 @@ local getMyData = remotes:WaitForChild("GetMyData") :: RemoteFunction
 local hud = Hud.create()
 local buttonSettings = ButtonSettings.start(hud)
 local missionHud = MissionHud.start(hud)
-local controls = Controls.start(hud, missionHud)
+local pose = Pose.start() -- ท่าทางตัวละคร (ถือปืน/ประทัด/เล็ง) ของทุกคน · ต้องมาก่อน Controls
+local controls = Controls.start(hud, missionHud, pose)
 local rescueUi = RescueUi.start()
-local navMap = NavMap.start(rescueUi)
+local navMap = NavMap.start(rescueUi, hud)
 local resultsUi = ResultsUi.start()
 AdminPanel.start() -- แผงแอดมิน (ปุ่มโผล่เฉพาะแอดมิน · เซิร์ฟเวอร์ตรวจสิทธิ์ทุกคำสั่ง)
 -- สถานะภารกิจจากเซิร์ฟเวอร์ (MissionState) ส่งต่อให้ HUD ภารกิจ แผนที่เล็งหนังสติ๊ก และแผนที่นำทาง

@@ -272,7 +272,7 @@ end
 
 -- ===== เริ่มระบบ =====
 
-function NavMap.start(rescue: RescueUi.Api): Api
+function NavMap.start(rescue: RescueUi.Api, hud: Hud.Refs): Api
 	local player = Players.LocalPlayer
 	local playerGui = player:WaitForChild("PlayerGui")
 
@@ -285,7 +285,12 @@ function NavMap.start(rescue: RescueUi.Api): Api
 	gui.Parent = playerGui
 
 	-- ===== ปุ่มกดค้าง =====
-	local button = Hud.makeButton(gui, "NavMapButton", NM.ButtonText, NM.ButtonCenter, NM.ButtonSize, true)
+	-- ปุ่มอยู่ใน CombatRoot ของ Hud (ไม่ใช่ gui ของแผนที่) เพื่อให้เมนูปรับปุ่ม (ButtonSettings) เจอและย้าย/ปรับขนาดได้
+	-- พิกัด Scale ตรงกับปุ่มอื่นเพราะอยู่ gui เดียวกัน · CombatRoot ซ่อนตอนห้องรอ ซึ่งแผนที่ไม่ได้ใช้อยู่แล้ว
+	-- ชื่อ "Map" ต้องตรงกับ Config.UiLayout.ButtonNames
+	local combatRoot = hud.gui:FindFirstChild("CombatRoot")
+	local buttonParent: Instance = if combatRoot ~= nil then combatRoot else hud.gui
+	local button = Hud.makeButton(buttonParent, "Map", NM.ButtonText, NM.ButtonCenter, NM.ButtonSize, true)
 	button.BackgroundColor3 = NM.ButtonColor
 	button.Visible = false
 
@@ -631,11 +636,10 @@ function NavMap.start(rescue: RescueUi.Api): Api
 	end
 
 	-- ตัดสินปุ่ม/แผนที่ใหม่: ใช้ไม่ได้ (ตาย/ออกภารกิจ) = ซ่อนปุ่ม + เลิกถือค้าง + ปิดแผนที่
-	local lastButtonVisible = false
 	local function refresh()
 		local usable = canUse()
-		if usable ~= lastButtonVisible then
-			lastButtonVisible = usable
+		-- ระหว่างปรับปุ่ม (ButtonSettings ตั้งธง ButtonEditing) ห้ามซ่อนปุ่ม เพราะต้องเห็นให้ลากได้แม้อยู่ห้องรอ
+		if button.Visible ~= usable and hud.gui:GetAttribute("ButtonEditing") ~= true then
 			button.Visible = usable
 		end
 		if not usable then
@@ -644,6 +648,9 @@ function NavMap.start(rescue: RescueUi.Api): Api
 		end
 		setOpen(usable and (heldByButton or heldByKey))
 	end
+
+	-- ออกจากโหมดปรับปุ่ม (ธง ButtonEditing ถูกปลด) → ตัดสินปุ่มแผนที่ใหม่ทันทีตามสถานะภารกิจปัจจุบัน
+	hud.gui:GetAttributeChangedSignal("ButtonEditing"):Connect(refresh)
 
 	-- กดค้าง/ปล่อย: bindHold ฟังการปล่อยจากตัว input เอง แม้นิ้วลากออกนอกปุ่มก็ถือว่าปล่อย
 	Hud.bindHold(button, function()

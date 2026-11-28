@@ -36,6 +36,7 @@ type Loadout = {
 	lastThrow: number,
 	lastSwing: number,
 	carrying: boolean, -- ถือของ (ตะกร้า/ถุงเงิน/ขนม): ยิงแบบไม่เล็ง เปลี่ยนแม็กไม่ได้
+	aiming: boolean, -- กดเล็งอยู่ (client ส่งมา เซิร์ฟเวอร์ตรวจแล้ว) → กระสุนกระจายน้อยลง · เคลียร์เมื่อไม่ได้ถือปืน/ล้ม/ตาย/ถือของ
 }
 
 type TargetEntry = {
@@ -127,8 +128,10 @@ local function ammoOf(loadout: Loadout, gun: Config.GunDef): number
 	return ammo
 end
 
--- ปืนในมือ: นิยามจริงอยู่หลัง pushState (ส่วนภาพปืน) จึงประกาศล่วงหน้าให้เรียกได้
+-- ปืนในมือ/ประทัดในมือ/ท่าทาง: นิยามจริงอยู่หลัง pushState (ส่วนภาพ) จึงประกาศล่วงหน้าให้เรียกได้
 local syncGun: (player: Player, loadout: Loadout, gun: Config.GunDef?) -> ()
+local syncFirecracker: (player: Player, loadout: Loadout) -> ()
+local syncPose: (player: Player, loadout: Loadout) -> ()
 
 local function pushState(player: Player, loadout: Loadout)
 	local event = stateEvent
@@ -151,6 +154,8 @@ local function pushState(player: Player, loadout: Loadout)
 	})
 	-- ปืนในมือตรงกับช่อง/รุ่นปืนล่าสุดทุกครั้งที่ส่งสถานะ (เปลี่ยนช่อง/เปลี่ยนรุ่น/เกิดใหม่ ก็ผ่านจุดนี้)
 	syncGun(player, loadout, gun)
+	syncFirecracker(player, loadout)
+	syncPose(player, loadout)
 end
 
 local function cancelReload(loadout: Loadout)
@@ -197,6 +202,7 @@ end
 local BROOM_FOLDER_NAME = "HeldBroom"
 local GUN_FOLDER_NAME = "HeldGun"
 local HOLSTER_FOLDER_NAME = "HolsterGuns" -- ปืนที่เหน็บ/สะพายบนตัว (ภาพล้วน ๆ)
+local FIRECRACKER_FOLDER_NAME = "HeldFirecracker" -- ประทัดในมือขวา (ภาพล้วน ๆ)
 
 -- พิมพ์ดีบักฟาดไม้กวด (เปิด/ปิดที่ Config.Debug.BroomSwing)
 local function debugBroom(message: string)
@@ -405,8 +411,14 @@ local function attachGun(character: Model, gunId: string)
 	local folder = Instance.new("Folder")
 	folder.Name = GUN_FOLDER_NAME
 	folder:SetAttribute("GunId", gunId)
-	-- เอียงปากลำกอกขึ้นตาม TiltDegrees (ตอนแขนห้อยลง)
-	buildGunParts(def, folder, hand, CFrame.new(gripOffset) * CFrame.Angles(math.rad(visuals.TiltDegrees), 0, 0))
+	-- ปากลำกล้องชี้ไปตามแนวแขน (หมุน -90 องศารอบแกน X ของมือ เหมือนการจับ Tool มาตรฐานของ Roblox):
+	-- แขนห้อย = ปากชี้ลง · Pose.luau ยกแขนขนานพื้น = ปากชี้ไปข้างหน้า · HeldTiltDegrees เอียงปากขึ้นจากแนวแขน
+	buildGunParts(
+		def,
+		folder,
+		hand,
+		CFrame.new(gripOffset) * CFrame.Angles(math.rad(-90 + visuals.HeldTiltDegrees), 0, 0)
+	)
 	folder.Parent = character
 end
 
@@ -518,6 +530,123 @@ syncGun = function(player: Player, loadout: Loadout, gun: Config.GunDef?)
 		attachGun(character, gun.id)
 	end
 	syncHolsters(player, loadout, gun.id)
+end
+
+-- ===== ภาพประทัดในมือ =====
+-- โชว์ตอนเลือกช่องประทัด (ช่อง 2) และยังมีประทัดเหลือ · สร้าง/ลบที่เซิร์ฟเวอร์ ทุกคนเห็นตรงกัน · ภาพล้วน ๆ ไม่กระทบการคิดโดน
+-- แท่งประทัดชี้ไปตามแนวแขนเหมือนปืน (หมุน -90 องศารอบแกน X ของมือ) แล้วเอียงขึ้นตาม Config.Firecracker.HeldTiltDegrees
+
+local function removeFirecracker(character: Model)
+	local existing = character:FindFirstChild(FIRECRACKER_FOLDER_NAME)
+	if existing ~= nil then
+		existing:Destroy()
+	end
+end
+
+local function attachFirecracker(character: Model)
+	if character:FindFirstChild(FIRECRACKER_FOLDER_NAME) ~= nil then
+		return
+	end
+	local visuals = Config.GunVisual
+	local hand = character:FindFirstChild("RightHand") -- R15
+	local gripOffset = visuals.GripOffsetR15
+	if hand == nil then
+		hand = character:FindFirstChild("Right Arm") -- R6
+		gripOffset = visuals.GripOffsetR6
+	end
+	if hand == nil or not hand:IsA("BasePart") then
+		return
+	end
+	local fc = Config.Firecracker
+	local folder = Instance.new("Folder")
+	folder.Name = FIRECRACKER_FOLDER_NAME
+
+	local stick = makeVisualPart("Handle", fc.HeldStickSize, fc.HeldStickColor, Enum.Material.SmoothPlastic)
+	-- จุดจับอยู่ที่ 1/4 ของแท่งจากด้านท้าย ให้แท่งยื่นไปข้างหน้ามือเป็นส่วนใหญ่
+	local gripOnStick = CFrame.new(0, 0, fc.HeldStickSize.Z * 0.25)
+	local handWeld = Instance.new("Weld")
+	handWeld.Name = "HandWeld"
+	handWeld.Part0 = hand
+	handWeld.Part1 = stick
+	handWeld.C0 = CFrame.new(gripOffset) * CFrame.Angles(math.rad(-90 + fc.HeldTiltDegrees), 0, 0)
+	handWeld.C1 = gripOnStick
+	stick.CFrame = hand.CFrame * handWeld.C0 * gripOnStick:Inverse()
+	handWeld.Parent = stick
+
+	-- สายชนวนที่ปลายแท่ง (ด้านหน้า = -Z)
+	local fuse = makeVisualPart("Fuse", fc.HeldFuseSize, fc.HeldFuseColor, Enum.Material.SmoothPlastic)
+	local fuseWeld = Instance.new("Weld")
+	fuseWeld.Name = "FuseWeld"
+	fuseWeld.Part0 = stick
+	fuseWeld.Part1 = fuse
+	fuseWeld.C0 = CFrame.new(0, 0, -(fc.HeldStickSize.Z / 2 + fc.HeldFuseSize.Z / 2 - 0.05))
+	fuse.CFrame = stick.CFrame * fuseWeld.C0
+	fuseWeld.Parent = fuse
+
+	fuse.Parent = folder
+	stick.Parent = folder
+	folder.Parent = character
+end
+
+-- ประทัดในมือตรงกับสถานะ: ถืออยู่เมื่อเลือกช่อง 2 + ยังมีประทัด + ยังมีชีวิต (หมด/ล้ม/ตาย/ช่องอื่น = ลบ)
+syncFirecracker = function(player: Player, loadout: Loadout)
+	local character = loadout.character
+	if character.Parent == nil then
+		return
+	end
+	local want = loadout.slot == SLOT_FIRECRACKER
+		and loadout.firecrackers > 0
+		and PlayerHealth.getState(player) == "Alive"
+	if want then
+		attachFirecracker(character)
+	else
+		removeFirecracker(character)
+	end
+end
+
+-- ===== ท่าทาง (ให้ทุกคนเห็น) =====
+-- ตั้ง Attribute บนตัวละคร แล้ว Pose.luau ฝั่ง client ทุกเครื่องขยับแขนตามเอง:
+--   PoseKind = "Gun" / "Firecracker" / "Broom" / "" (ห้องรอ ล้ม ตาย ถือของ โทรเรียกเพื่อน = "" ไม่หันตามกล้อง ไม่เล็ง)
+--   HeldItem = "Gun" / "Firecracker" / "" ของที่อยู่ในมือจริง · PoseKind "" แต่มี HeldItem = ท่าถือต่ำ (แขนยกครึ่งหนึ่ง ปากปืนชี้ไปข้างหน้า-ลง)
+--   Aiming = กดเล็งอยู่ (ถือปืนเท่านั้น) · AimPitch = มุมก้ม/เงย (องศา) มาจาก client ผ่าน CombatPose (ตรวจ+จำกัดความถี่แล้ว)
+syncPose = function(player: Player, loadout: Loadout)
+	local character = loadout.character
+	if character.Parent == nil then
+		return
+	end
+	local alive = PlayerHealth.getState(player) == "Alive"
+	-- HeldItem = มีปืน/ประทัดอยู่ในมือจริง (ตรงกับภาพที่ syncGun/syncFirecracker สร้าง) · ใช้ทำท่า "ถือต่ำ" ตอน PoseKind เป็น ""
+	local heldItem = ""
+	if alive then
+		if loadout.slot == SLOT_GUN then
+			heldItem = "Gun"
+		elseif loadout.slot == SLOT_FIRECRACKER and loadout.firecrackers > 0 then
+			heldItem = "Firecracker"
+		end
+	end
+	if character:GetAttribute("HeldItem") ~= heldItem then
+		character:SetAttribute("HeldItem", heldItem)
+	end
+	local usable = alive and not weaponsLocked[player] and not calling[player] and not loadout.carrying
+	local kind = ""
+	if usable then
+		if loadout.slot == SLOT_GUN then
+			kind = "Gun"
+		elseif loadout.slot == SLOT_FIRECRACKER and loadout.firecrackers > 0 then
+			kind = "Firecracker"
+		elseif loadout.slot == SLOT_BROOM then
+			kind = "Broom"
+		end
+	end
+	if kind ~= "Gun" then
+		loadout.aiming = false -- เล็งได้เฉพาะตอนถือปืนที่ใช้งานได้
+	end
+	if character:GetAttribute("PoseKind") ~= kind then
+		character:SetAttribute("PoseKind", kind)
+	end
+	if character:GetAttribute("Aiming") ~= loadout.aiming then
+		character:SetAttribute("Aiming", loadout.aiming)
+	end
 end
 
 -- ===== หาเป้า / ทำความเสียหาย =====
@@ -650,9 +779,16 @@ local function onFire(player: Player, rawDir: any)
 	loadout.lastFire = now
 	loadout.ammo[gun.id] = ammo - 1
 
-	local spread = 0
+	-- ศูนย์กระสุน: ลูกซอง = กรวยกระจายของมันเอง (กดเล็งแล้วแคบลงตามตัวคูณ) · ปืนพก/ปืนกล = ยิงสะโพกกระจาย 6 องศา เล็งแล้ว 1 องศา
+	-- (ตัวเลขทั้งหมดอยู่ใน Config.Combat) · ถือของ = ยิงแบบไม่เล็ง บวกศูนย์กว้างเพิ่ม
+	local spread: number
 	if gun.pellets > 1 then
-		spread += CombatCfg.ShotgunSpreadDegrees
+		spread = CombatCfg.ShotgunSpreadDegrees
+		if loadout.aiming then
+			spread *= CombatCfg.ShotgunAimSpreadMultiplier
+		end
+	else
+		spread = if loadout.aiming then CombatCfg.AimSpreadDegrees else CombatCfg.HipSpreadDegrees
 	end
 	if loadout.carrying then
 		spread += CombatCfg.CarrySpreadDegrees -- ถือของ = ยิงแบบไม่เล็ง ศูนย์กว้าง
@@ -843,6 +979,22 @@ local function onThrow(player: Player, rawDir: any)
 	loadout.lastThrow = now
 	loadout.firecrackers -= 1
 	firecrackersLeft[player] = loadout.firecrackers
+	-- ประทัดหมด → สลับกลับไปถือปืนเอง (ปุ่มยิงจะได้ไม่ค้างอยู่ช่องที่ใช้ไม่ได้) · pushState ด้านล่างลบภาพประทัดและส่งช่องใหม่ให้ client
+	if loadout.firecrackers <= 0 and loadout.slot == SLOT_FIRECRACKER then
+		loadout.slot = SLOT_GUN
+		loadout.aiming = false
+	end
+
+	-- บอกทุกคน (ยกเว้นผู้ขว้างที่เล่นท่าเองทันทีแล้ว) ให้เล่นท่าขว้าง — ภาพล้วน ๆ
+	local fx = fxEvent
+	if fx ~= nil then
+		local message = { kind = "throw", character = loadout.character }
+		for _, other in Players:GetPlayers() do
+			if other ~= player then
+				fx:FireClient(other, message)
+			end
+		end
+	end
 
 	-- ชิ้นประทัดจริงอยู่ที่เซิร์ฟเวอร์ (เซิร์ฟเวอร์เป็นเจ้าของฟิสิกส์)
 	local part = Instance.new("Part")
@@ -923,6 +1075,38 @@ local function onSwing(player: Player, rawDir: any)
 	end
 end
 
+-- ===== ท่าทางจาก client (มุมก้มเงย + กดเล็ง) =====
+
+-- client ส่ง (aiming: boolean, pitch: number) ≈ 10 ครั้ง/วิ · เซิร์ฟเวอร์ตรวจชนิด/ช่วงค่า/ความถี่ แล้วเก็บเป็น Attribute ให้ทุกคนเห็นท่า
+-- ค่าที่ client ส่งมากระทบแค่ท่าทางกับการกระจายกระสุนของตัวเอง (กดเล็งเมื่อไหร่ก็ได้อยู่แล้ว) ไม่ให้ประโยชน์อื่น
+local function onPose(player: Player, rawAiming: any, rawPitch: any)
+	if not RateLimit.allow(player, "Pose", CombatCfg.PoseMinIntervalSeconds) then
+		return
+	end
+	if type(rawAiming) ~= "boolean" or not isFiniteNumber(rawPitch) then
+		return
+	end
+	local loadout = loadouts[player]
+	if loadout == nil or loadout.character ~= player.Character then
+		return
+	end
+	local character = loadout.character
+	local kind = character:GetAttribute("PoseKind")
+	if kind ~= "Gun" and kind ~= "Firecracker" then
+		return -- ไม่ได้ถืออาวุธที่มีท่า (หรือล้ม/ล็อก/ถือของ)
+	end
+	local maxPitch = Config.Pose.MaxPitchDegrees
+	local pitch = math.clamp(math.round(rawPitch :: number), -maxPitch, maxPitch)
+	if character:GetAttribute("AimPitch") ~= pitch then
+		character:SetAttribute("AimPitch", pitch)
+	end
+	local aiming = rawAiming and kind == "Gun"
+	loadout.aiming = aiming
+	if character:GetAttribute("Aiming") ~= aiming then
+		character:SetAttribute("Aiming", aiming)
+	end
+end
+
 -- ===== เปลี่ยนช่อง / เปลี่ยนปืน =====
 
 local function onSelectSlot(player: Player, rawSlot: any)
@@ -935,9 +1119,11 @@ local function onSelectSlot(player: Player, rawSlot: any)
 	end
 	-- ส่งอะไรมาก็ได้ ถ้าไม่ใช่ 1–3 ก็แค่ขอสถานะล่าสุด (ใช้ตอน client เพิ่งเริ่ม)
 	if isFiniteNumber(rawSlot) and (rawSlot == SLOT_GUN or rawSlot == SLOT_FIRECRACKER or rawSlot == SLOT_BROOM) then
-		if loadout.slot ~= rawSlot then
+		-- ช่องประทัด: ไม่มีประทัดเหลือ = เลือกไม่ได้ (ค่าจริงถูกส่งกลับไปทับในจอด้านล่าง)
+		if loadout.slot ~= rawSlot and not (rawSlot == SLOT_FIRECRACKER and loadout.firecrackers <= 0) then
 			cancelReload(loadout)
 			loadout.slot = rawSlot
+			loadout.aiming = false -- เปลี่ยนช่อง = เลิกเล็ง (client ส่งสถานะเล็งมาใหม่เองถ้ายังกดเล็งอยู่)
 		end
 	end
 	syncBroom(player, loadout)
@@ -958,6 +1144,9 @@ local function onSelectGun(player: Player, gunId: any)
 	if loadout.gunId ~= gunId then
 		cancelReload(loadout)
 		loadout.gunId = gunId
+	end
+	if loadout.slot ~= SLOT_GUN then
+		loadout.aiming = false
 	end
 	loadout.slot = SLOT_GUN
 	syncBroom(player, loadout) -- เปลี่ยนไปถือปืน = เก็บไม้กวด
@@ -985,10 +1174,12 @@ local function resetLoadout(player: Player, character: Model)
 		lastThrow = 0,
 		lastSwing = 0,
 		carrying = false,
+		aiming = false,
 	}
 	loadouts[player] = loadout
 	removeBroom(character)
 	removeGun(character)
+	removeFirecracker(character)
 	pushState(player, loadout)
 
 	-- สถานะเปลี่ยน (ล้ม/ตาย/ชุบ) หรือตัวละครตาย → ให้อาวุธในมือตรงกับสถานะ
@@ -996,6 +1187,8 @@ local function resetLoadout(player: Player, character: Model)
 		if loadouts[player] == loadout then
 			syncBroom(player, loadout)
 			syncGun(player, loadout, currentGun(player, loadout))
+			syncFirecracker(player, loadout)
+			syncPose(player, loadout)
 		end
 	end
 	character:GetAttributeChangedSignal("State"):Connect(resyncHeld)
@@ -1005,6 +1198,7 @@ local function resetLoadout(player: Player, character: Model)
 			if loadouts[player] == loadout then
 				removeBroom(character)
 				removeGun(character)
+				removeFirecracker(character)
 				local holsters = character:FindFirstChild(HOLSTER_FOLDER_NAME)
 				if holsters ~= nil then
 					holsters:Destroy()
@@ -1054,6 +1248,10 @@ end
 -- ล็อก/ปลดล็อกอาวุธของผู้เล่น (Mission เรียก: ห้องรอ = ล็อก · ลงพื้นในแมพแล้ว = ปลด)
 function Combat.setLocked(player: Player, locked: boolean)
 	weaponsLocked[player] = if locked then true else nil
+	local loadout = loadouts[player]
+	if loadout ~= nil then
+		syncPose(player, loadout) -- ห้องรอ/บินอยู่ = ไม่มีท่าถือปืน · ปลดล็อก = กลับมามีท่า
+	end
 end
 
 -- กำลังโทรเรียกเพื่อน (Rescue เรียก): ระหว่างโทรยิง ขว้าง ฟาด เปลี่ยนแม็กไม่ได้ · ไม่ใช้ setLocked เพราะ Mission ใช้ล็อกนั้นอยู่
@@ -1063,6 +1261,8 @@ function Combat.setCalling(player: Player, isCalling: boolean)
 	if isCalling and loadout ~= nil then
 		cancelReload(loadout)
 		pushState(player, loadout)
+	elseif loadout ~= nil then
+		syncPose(player, loadout)
 	end
 end
 
@@ -1119,6 +1319,7 @@ function Combat.init()
 	Remotes.remoteEvent("CombatSwing").OnServerEvent:Connect(onSwing)
 	Remotes.remoteEvent("CombatSelectSlot").OnServerEvent:Connect(onSelectSlot)
 	Remotes.remoteEvent("CombatSelectGun").OnServerEvent:Connect(onSelectGun)
+	Remotes.remoteEvent("CombatPose").OnServerEvent:Connect(onPose)
 
 	Players.PlayerAdded:Connect(setupPlayer)
 	for _, player in Players:GetPlayers() do

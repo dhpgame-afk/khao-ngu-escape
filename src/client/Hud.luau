@@ -3,6 +3,9 @@
 -- โมดูลนี้ "วาด" อย่างเดียว ไม่ส่งคำขอไปเซิร์ฟเวอร์ (Controls.luau เป็นคนต่อสาย)
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = require(ReplicatedStorage.Shared.Config)
 
 local Hud = {}
 
@@ -11,8 +14,8 @@ export type Refs = {
 	fire: TextButton,
 	aim: TextButton,
 	reload: TextButton,
-	throw: TextButton,
 	context: TextButton,
+	jump: TextButton, -- ปุ่มกระโดดของเรา (อยู่นอก CombatRoot เพื่อให้เห็นในห้องรอด้วย)
 	eat: TextButton, -- กินขนม (โผล่เฉพาะช่วงภารกิจเมื่อมีขนม)
 	drop: TextButton, -- วางของที่ถืออยู่ (โผล่เมื่อถือของ)
 	slots: { TextButton },
@@ -21,7 +24,7 @@ export type Refs = {
 	setMoney: (money: number) -> (),
 	setAmmoText: (text: string) -> (),
 	setSlotLabels: (labels: { string }, selected: number) -> (),
-	setThrowEnabled: (enabled: boolean) -> (),
+	setJumpVisible: (visible: boolean) -> (), -- โหมดปรับปุ่มบังคับให้เห็นอยู่ ไม่ถูกตัวนี้ซ่อน
 	setAimActive: (active: boolean) -> (),
 	setContext: (visible: boolean, text: string) -> (),
 	setProgress: (fraction: number?, text: string) -> (),
@@ -33,6 +36,7 @@ export type Refs = {
 	setObjective: (text: string?) -> (), -- เป้าหมายภารกิจ (nil = ซ่อน)
 	showBanner: (text: string, seconds: number) -> (), -- ข้อความใหญ่กลางจอชั่วคราว
 	setCombatVisible: (visible: boolean) -> (), -- ซ่อน/แสดง HUD ขณะเล่นทั้งหมด (ห้องรอซ่อน)
+	refreshVisibility: () -> (), -- ใช้ค่าแสดง/ซ่อนล่าสุดของ CombatRoot / ปุ่มตามสถานการณ์ / กินขนม / วางของ (ButtonSettings เรียกตอนออกจากโหมดปรับปุ่ม)
 }
 
 local FONT = Enum.Font.GothamBold
@@ -227,7 +231,7 @@ function Hud.create(): Refs
 	-- ข้อความใหญ่กลางจอ (พระให้ของ ฯลฯ)
 	local bannerBack = Instance.new("Frame")
 	bannerBack.Name = "Banner"
-	bannerBack.Position = UDim2.fromScale(0.15, 0.15) -- ใต้แถบบนสุดของ Roblox (0.13) · สูงไม่ถึงปุ่มขว้างประทัด
+	bannerBack.Position = UDim2.fromScale(0.15, 0.15) -- ใต้แถบบนสุดของ Roblox (0.13)
 	bannerBack.Size = UDim2.fromScale(0.70, 0.09)
 	bannerBack.BackgroundColor3 = DARK
 	bannerBack.BackgroundTransparency = 0.25
@@ -265,12 +269,11 @@ function Hud.create(): Refs
 	chCorner.Parent = crosshair
 
 	-- ปุ่มฝั่งขวา (นิ้วโป้งขวา) — ขนาดเทียบความสูงจอ: ปุ่มเล็ก 0.17 (~68pt บนจอสูง 400pt) ปุ่มยิง 0.26
-	-- หลบปุ่มกระโดดมาตรฐานของ Roblox (มุมขวาล่าง x > ~0.86W, y > ~0.72H): ปุ่มทั้งหมดอยู่ซ้าย/เหนือบริเวณนั้น
+	-- ปุ่มกระโดดมาตรฐานของ Roblox ถูกซ่อน (Controls) แล้วใช้ปุ่มกระโดดของเราแทน (มุมขวาล่าง) — ปุ่มอื่นเลยอยู่ซ้าย/เหนือบริเวณนั้น
 	local fire = makeButton(gui, "Fire", "ยิง", Vector2.new(0.76, 0.66), 0.26, true)
 	fire.BackgroundColor3 = Color3.fromRGB(190, 60, 50)
 	local aim = makeButton(gui, "Aim", "เล็ง", Vector2.new(0.60, 0.80), 0.17, true)
 	local reload = makeButton(gui, "Reload", "เปลี่ยนแม็ก", Vector2.new(0.62, 0.58), 0.17, true)
-	local throw = makeButton(gui, "Throw", "ขว้างประทัด", Vector2.new(0.76, 0.36), 0.17, true)
 	-- ปุ่มตามสถานการณ์ (หยิบ/ชุบ/มัดตัว/ถวาย) = ปุ่มเดียว กลางขวา
 	local context = makeButton(gui, "Context", "", Vector2.new(0.92, 0.40), 0.17, true)
 	context.BackgroundColor3 = Color3.fromRGB(230, 160, 40)
@@ -411,9 +414,19 @@ function Hud.create(): Refs
 	end
 	combatRoot.Parent = gui
 
+	-- ปุ่มกระโดด: อยู่นอก CombatRoot (ห้องรอซ่อน CombatRoot แต่ผู้เล่นยังต้องกระโดดได้)
+	-- Controls ตัดสินว่าเมื่อไหร่โชว์ (มีตัวละครมีชีวิต + อุปกรณ์สัมผัส) · ปุ่มอยู่ใน gui เดียวกัน พิกัด Scale จึงตรงกับปุ่มอื่นทั้งหมด
+	local jumpCfg = Config.Hud
+	local jump = makeButton(gui, "Jump", jumpCfg.JumpButtonText, jumpCfg.JumpButtonCenter, jumpCfg.JumpButtonSize, true)
+	jump.BackgroundColor3 = Color3.fromRGB(70, 110, 170)
+	jump.Visible = false
+
 	-- ===== ฟังก์ชันอัปเดต (cache ค่าเดิม เขียน property เฉพาะเมื่อเปลี่ยน) =====
 	local cache: { [string]: any } = {}
 	local bannerToken = 0
+	local function isEditingButtons(): boolean
+		return gui:GetAttribute("ButtonEditing") == true
+	end
 	-- ข้อความแถบเลือด: "เลือด 100" หรือ "เลือด 100 +250" เมื่อมีเลือดชั่วคราว
 	local function refreshHealthText()
 		local hp: number = cache.hp or 0
@@ -425,8 +438,8 @@ function Hud.create(): Refs
 		fire = fire,
 		aim = aim,
 		reload = reload,
-		throw = throw,
 		context = context,
+		jump = jump,
 		eat = eat,
 		drop = drop,
 		slots = slots,
@@ -473,13 +486,13 @@ function Hud.create(): Refs
 				b.BackgroundTransparency = if i == selected then 0.05 else 0.4
 			end
 		end,
-		setThrowEnabled = function(enabled: boolean)
-			if enabled == cache.throwEnabled then
-				return
+		setJumpVisible = function(visible: boolean)
+			if isEditingButtons() then
+				return -- กำลังปรับปุ่ม: ButtonSettings บังคับให้เห็นอยู่ และจะคืนค่าเองตอนออก
 			end
-			cache.throwEnabled = enabled
-			throw.BackgroundTransparency = if enabled then 0.3 else 0.75
-			throw.TextTransparency = if enabled then 0 else 0.5
+			if jump.Visible ~= visible then
+				jump.Visible = visible
+			end
 		end,
 		setAimActive = function(active: boolean)
 			aim.BackgroundColor3 = if active then Color3.fromRGB(60, 120, 200) else DARK
@@ -489,7 +502,9 @@ function Hud.create(): Refs
 				return
 			end
 			cache.contextVisible, cache.contextText = visible, text
-			context.Visible = visible
+			if not isEditingButtons() then
+				context.Visible = visible
+			end
 			context.Text = text
 		end,
 		setProgress = function(fraction: number?, text: string)
@@ -532,7 +547,9 @@ function Hud.create(): Refs
 				return
 			end
 			cache.eatVisible, cache.eatText = visible, text
-			eat.Visible = visible
+			if not isEditingButtons() then
+				eat.Visible = visible
+			end
 			eat.Text = text
 		end,
 		setDrop = function(visible: boolean)
@@ -540,7 +557,9 @@ function Hud.create(): Refs
 				return
 			end
 			cache.dropVisible = visible
-			drop.Visible = visible
+			if not isEditingButtons() then
+				drop.Visible = visible
+			end
 		end,
 		setObjective = function(text: string?)
 			if text == cache.objective then
@@ -561,8 +580,19 @@ function Hud.create(): Refs
 				end
 			end)
 		end,
+		-- ระหว่างปรับปุ่ม ButtonSettings บังคับให้ทุกปุ่มเห็นอยู่ · เก็บค่าที่ควรเป็นไว้ใน cache แล้วใช้ตอนออก (refreshVisibility)
+		-- ไม่ใช้ค่าที่จดไว้ตอนเข้าโหมด เพราะระหว่างปรับ สถานะเกม (ห้องรอ/ภารกิจ/ถือของ) อาจเปลี่ยนไปแล้ว
 		setCombatVisible = function(visible: boolean)
-			combatRoot.Visible = visible
+			cache.combatVisible = visible
+			if not isEditingButtons() then
+				combatRoot.Visible = visible
+			end
+		end,
+		refreshVisibility = function()
+			combatRoot.Visible = cache.combatVisible ~= false
+			context.Visible = cache.contextVisible == true
+			eat.Visible = cache.eatVisible == true
+			drop.Visible = cache.dropVisible == true
 		end,
 		setOverlay = function(kind: string, secondsLeft: number)
 			local key = kind .. ":" .. math.max(0, math.ceil(secondsLeft))

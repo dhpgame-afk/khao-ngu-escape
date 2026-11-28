@@ -6,6 +6,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Config = require(ReplicatedStorage.Shared.Config)
 local Hud = require(script.Parent.Hud)
 
 local ButtonSettings = {}
@@ -23,16 +24,18 @@ type Def = {
 	resizable: boolean, -- ปรับขนาดได้ไหม (แถบอาวุธย้ายได้อย่างเดียว)
 }
 
--- ปุ่มที่ปรับตำแหน่งได้ทั้งหมด (ชื่อต้องตรงกับที่ Hud.create สร้าง)
+-- ปุ่มที่ปรับตำแหน่งได้ทั้งหมด (ชื่อต้องตรงกับชื่อ Instance ของปุ่ม และตรงกับ Config.UiLayout.ButtonNames)
+-- Map = ปุ่มแผนที่ (NavMap สร้างใน CombatRoot) · Jump = ปุ่มกระโดด (Hud สร้างนอก CombatRoot เพื่อให้เห็นในห้องรอ)
 local DEFS: { [string]: Def } = {
 	Fire = { label = "ยิง", resizable = true },
 	Aim = { label = "เล็ง", resizable = true },
 	Reload = { label = "เปลี่ยนแม็ก", resizable = true },
-	Throw = { label = "ขว้างประทัด", resizable = true },
 	Context = { label = "ตามสถานการณ์", resizable = true },
 	Eat = { label = "กินขนม", resizable = true },
 	Drop = { label = "วางของ", resizable = true },
 	SlotBar = { label = "แถบอาวุธ 1·2·3", resizable = false },
+	Map = { label = "แผนที่", resizable = true },
+	Jump = { label = "กระโดด", resizable = true },
 }
 
 -- ค่าเริ่มต้นตาม Hud.create (ใช้กับปุ่มรีเซ็ต)
@@ -40,11 +43,12 @@ local DEFAULTS: { [string]: { x: number, y: number, s: number? } } = {
 	Fire = { x = 0.76, y = 0.66, s = 0.26 },
 	Aim = { x = 0.60, y = 0.80, s = 0.17 },
 	Reload = { x = 0.62, y = 0.58, s = 0.17 },
-	Throw = { x = 0.76, y = 0.36, s = 0.17 },
 	Context = { x = 0.92, y = 0.40, s = 0.17 },
 	Eat = { x = 0.92, y = 0.25, s = 0.12 },
 	Drop = { x = 0.92, y = 0.56, s = 0.13 },
 	SlotBar = { x = 0.40, y = 0.98 },
+	Map = { x = Config.NavMap.ButtonCenter.X, y = Config.NavMap.ButtonCenter.Y, s = Config.NavMap.ButtonSize },
+	Jump = { x = Config.Hud.JumpButtonCenter.X, y = Config.Hud.JumpButtonCenter.Y, s = Config.Hud.JumpButtonSize },
 }
 
 local currentGui: ScreenGui? = nil
@@ -55,11 +59,12 @@ local function findButton(name: string): GuiObject?
 	if gui == nil then
 		return nil
 	end
+	-- ปุ่มส่วนใหญ่อยู่ใน CombatRoot · ปุ่มกระโดด (Jump) อยู่ตรงใต้ gui เพราะต้องเห็นในห้องรอที่ CombatRoot ถูกซ่อน
 	local root = gui:FindFirstChild("CombatRoot")
-	if root == nil then
-		return nil
+	local inst = if root ~= nil then root:FindFirstChild(name) else nil
+	if inst == nil then
+		inst = gui:FindFirstChild(name)
 	end
-	local inst = root:FindFirstChild(name)
 	if inst ~= nil and inst:IsA("GuiObject") then
 		return inst
 	end
@@ -313,9 +318,6 @@ function ButtonSettings.start(hud: Hud.Refs): Api
 		end)
 	end
 
-	local savedVisible: { [string]: boolean } = {}
-	local savedCombatVisible = true
-
 	local function exitEditor(save: boolean)
 		if not editing then
 			return
@@ -326,18 +328,11 @@ function ButtonSettings.start(hud: Hud.Refs): Api
 			handle:Destroy()
 		end
 		table.clear(handles)
-		-- คืนสถานะการแสดง/ซ่อนปุ่มตามเดิม
-		for name, wasVisible in savedVisible do
-			local button = findButton(name)
-			if button ~= nil then
-				button.Visible = wasVisible
-			end
-		end
-		table.clear(savedVisible)
-		local root = gui:FindFirstChild("CombatRoot")
-		if root ~= nil and root:IsA("GuiObject") then
-			root.Visible = savedCombatVisible
-		end
+		-- ไม่คืนค่าแสดง/ซ่อนจากที่จดไว้ตอนเข้าโหมด (ระหว่างปรับ สถานะเกมอาจเปลี่ยน เช่นภารกิจเริ่ม/จบ จะได้ค่าเก่าผิด)
+		-- แต่ปลดธง แล้วให้เจ้าของแต่ละปุ่มตัดสินใหม่: Hud.refreshVisibility (CombatRoot/ตามสถานการณ์/กินขนม/วางของ)
+		-- NavMap (ปุ่มแผนที่ ฟังการเปลี่ยนธงนี้) และ Controls (ปุ่มกระโดด ตัดสินทุกเฟรม)
+		gui:SetAttribute("ButtonEditing", nil)
+		hud.refreshVisibility()
 		editor.Visible = false
 		refreshGear()
 		if save then
@@ -364,16 +359,17 @@ function ButtonSettings.start(hud: Hud.Refs): Api
 			return
 		end
 		editing = true
+		-- ธงบอกโมดูลอื่น (NavMap = ปุ่มแผนที่ · Hud.setJumpVisible = ปุ่มกระโดด) ว่าอย่าไปซ่อนปุ่มระหว่างปรับ
+		-- ปุ่มพวกนี้ปกติซ่อนเองตามสถานการณ์ (แผนที่ใช้ได้เฉพาะในภารกิจ) แต่ต้องเห็นตอนจัดตำแหน่งแม้อยู่ห้องรอ
+		gui:SetAttribute("ButtonEditing", true)
 		gear.Visible = false
 		local root = gui:FindFirstChild("CombatRoot")
 		if root ~= nil and root:IsA("GuiObject") then
-			savedCombatVisible = root.Visible
 			root.Visible = true -- แสดงปุ่มทั้งหมดให้จัดได้แม้กำลังอยู่ห้องรอ
 		end
 		for name in DEFS do
 			local button = findButton(name)
 			if button ~= nil then
-				savedVisible[name] = button.Visible
 				button.Visible = true -- ปุ่มที่ปกติซ่อนอยู่ก็ขึ้นมาให้จัดได้
 				makeHandle(name, button)
 			end

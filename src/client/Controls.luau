@@ -1,7 +1,7 @@
 --!strict
 -- Controls: ต่อปุ่มบนจอ/คีย์บอร์ด/เมาส์ เข้ากับคำขอไปเซิร์ฟเวอร์ + อัปเดต HUD ทุกเฟรม
 -- client ส่งแค่ "ทิศที่เล็ง" กับคำขอ — เซิร์ฟเวอร์ตัดสินว่าโดนไหม/กระสุนพอไหม/ชุบได้ไหม
--- ปุ่มบนจอ = ทางหลัก (มือถือ) · คีย์บอร์ด: คลิกซ้ายยิง · คลิกขวาเล็ง · R เปลี่ยนแม็ก · 1/2/3 สลับช่อง · G ขว้างประทัด
+-- ปุ่มบนจอ = ทางหลัก (มือถือ) · คีย์บอร์ด: คลิกซ้ายยิง · คลิกขวาเล็ง · R เปลี่ยนแม็ก · 1/2/3 สลับช่อง · G ขว้างประทัด (บนจอไม่มีปุ่มขว้างแยก: เลือกช่อง 2 แล้วกดปุ่มยิง)
 --   E = ปุ่มตามสถานการณ์ (กดค้างชุบ / ถวายอาหาร / หยิบของ / จุดชนวนบั้งไฟ / มัดตัวขึ้นบั้งไฟ) · F กินขนม · Q วางของ (สองปุ่มหลังอยู่ใน MissionHud)
 -- ปุ่มตามสถานการณ์ (hud.context) มีปุ่มเดียว เลือกทีละอย่างตามลำดับ: ชุบเพื่อน > ถวายอาหาร > หยิบของ > จุดชนวน/มัดตัวบั้งไฟ
 
@@ -17,10 +17,12 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local Hud = require(script.Parent.Hud)
 local Fx = require(script.Parent.Fx)
 local MissionHud = require(script.Parent.MissionHud)
+local Pose = require(script.Parent.Pose)
 
 local SLOT_GUN = 1
 local SLOT_FIRECRACKER = 2
 local SLOT_BROOM = 3
+local JUMP_RENDER_STEP_NAME = "KhaoNguJump"
 local CLIENT_INTERVAL_MARGIN = 1.05 -- ส่งช้ากว่าเพดานของเซิร์ฟเวอร์นิดหน่อย กันคำขอถูกทิ้งเพราะเน็ตกระตุก
 
 type CombatState = {
@@ -35,7 +37,7 @@ type CombatState = {
 
 local Controls = {}
 
-function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (payload: any) -> () }
+function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api, pose: Pose.Api): { onData: (payload: any) -> () }
 	local player = Players.LocalPlayer
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
 	local fireRemote = remotes:WaitForChild("CombatFire") :: RemoteEvent
@@ -173,21 +175,11 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 		return applyAimAssist(dir, head.Position)
 	end
 
-	-- หันตัวไปทางที่ยิง (แนวราบ)
-	local function faceDirection(dir: Vector3)
-		local character = player.Character
-		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
-		if root ~= nil and root:IsA("BasePart") then
-			local flat = Vector3.new(dir.X, 0, dir.Z)
-			if flat.Magnitude > 0.05 then
-				root.CFrame = CFrame.lookAt(root.Position, root.Position + flat)
-			end
-		end
-	end
+	-- (ไม่มีการหันตัวตอนยิง/ขว้าง/ฟาดแล้ว: Pose.luau หันตัวตามกล้องตลอดเวลาที่ถืออาวุธ)
 
 	local function setAiming(on: boolean)
-		if on and (combat.carrying or ownStateName() ~= "Alive") then
-			on = false -- ถือของ/ล้ม/ตาย เล็กไม่ได้
+		if on and (combat.carrying or ownStateName() ~= "Alive" or combat.slot ~= SLOT_GUN) then
+			on = false -- ถือของ/ล้ม/ตาย/ไม่ได้ถือปืน เล็กไม่ได้ (กันซูมค้างตอนถือไม้กวด/ประทัด)
 		end
 		aiming = on
 		hud.setAimActive(on)
@@ -227,9 +219,13 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 		if dir == nil then
 			return
 		end
-		faceDirection(dir)
 		combat.firecrackers -= 1
 		throwRemote:FireServer(dir)
+		-- เล่นท่าขว้างของตัวเองทันที (ภาพล้วน ๆ) · เซิร์ฟเวอร์ส่งท่านี้ให้คนอื่นเอง
+		local ownModel = player.Character
+		if ownModel ~= nil then
+			pose.playThrow(ownModel)
+		end
 	end
 
 	-- ปุ่มยิงใหญ่: ทำตามช่องอาวุธที่เลือก (ปืน = ยิง · ประทัด = ขว้าง · ไม้กวด = ฟาด)
@@ -254,7 +250,6 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 				return
 			end
 			lastPrimaryClock = now
-			faceDirection(dir)
 			combat.ammo -= 1
 			fireRemote:FireServer(dir)
 		elseif combat.slot == SLOT_FIRECRACKER then
@@ -266,7 +261,6 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 				return
 			end
 			lastPrimaryClock = now
-			faceDirection(dir)
 			-- เล่นท่าฟาดของตัวเองทันที (ภาพล้วน ๆ) · เซิร์ฟเวอร์ไม่ส่งซ้ำกลับมาให้เจ้าของ
 			local ownModel = player.Character
 			if ownModel ~= nil then
@@ -292,6 +286,9 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 			return
 		end
 		combat.slot = slot -- เปลี่ยนในจอทันที เซิร์ฟเวอร์จะส่งค่าจริงทับ
+		if slot ~= SLOT_GUN then
+			setAiming(false) -- ออกจากปืน = เลิกเล็ง/ซูม
+		end
 		selectSlotRemote:FireServer(slot)
 	end
 
@@ -320,6 +317,40 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 		return best
 	end
 
+	-- ===== ซ่อนปุ่มกระโดดมาตรฐานของ Roblox (ใช้ปุ่มกระโดดของเราแทน เพื่อให้ผู้เล่นย้าย/ปรับขนาดได้) =====
+	-- ปุ่มอยู่ที่ PlayerGui.TouchGui.TouchControlFrame.JumpButton (มีเฉพาะอุปกรณ์สัมผัส) · ระบบควบคุมของ Roblox อาจสร้างใหม่หรือสั่งให้โชว์อีก
+	-- (เช่นตอนเกิดใหม่/ค่ากระโดดเปลี่ยน) จึงต้องดักทั้งตอนปุ่มถูกสร้างและตอนมันถูกตั้ง Visible เป็น true
+	local function hookDefaultJumpButton(inst: Instance)
+		if inst.Name ~= "JumpButton" or not inst:IsA("GuiObject") then
+			return
+		end
+		local button: GuiObject = inst
+		button.Visible = false
+		button:GetPropertyChangedSignal("Visible"):Connect(function()
+			if button.Visible then
+				button.Visible = false
+			end
+		end)
+	end
+	local function hookTouchGui(touchGui: Instance)
+		for _, descendant in touchGui:GetDescendants() do
+			hookDefaultJumpButton(descendant)
+		end
+		touchGui.DescendantAdded:Connect(hookDefaultJumpButton)
+	end
+	task.spawn(function()
+		local playerGui = player:WaitForChild("PlayerGui")
+		local existing = playerGui:FindFirstChild("TouchGui")
+		if existing ~= nil then
+			hookTouchGui(existing)
+		end
+		playerGui.ChildAdded:Connect(function(child: Instance)
+			if child.Name == "TouchGui" then
+				hookTouchGui(child)
+			end
+		end)
+	end)
+
 	-- ===== ต่อปุ่มบนจอ =====
 	Hud.bindHold(hud.fire, function()
 		firing = true
@@ -331,7 +362,34 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 		setAiming(not aiming)
 	end)
 	hud.reload.Activated:Connect(requestReload)
-	hud.throw.Activated:Connect(throwFirecracker)
+	-- ปุ่มกระโดดของเรา: แตะ = กระโดดครั้งเดียว · กดค้าง = กระโดดซ้ำเมื่อลงพื้น (เหมือนปุ่มเดิมของ Roblox)
+	-- Humanoid.Jump ใช้ได้เฉพาะตอนที่เซิร์ฟเวอร์ยังให้กระโดดได้ (ล้ม/มัดบั้งไฟ = JumpHeight 0 จึงไม่กระโดด)
+	-- สำคัญ: ระบบควบคุมของ Roblox (ControlModule ใน PlayerModule) ตั้ง humanoid.Jump ทุกเฟรมที่ลำดับ Input (100)
+	-- จึงเขียนทับค่าที่ตั้งจากตัวจับการแตะ/Heartbeat · ต้องตั้งใน RenderStep ลำดับหลัง Input ถึงจะมีผล
+	local jumpHeld = false
+	local jumpTapPending = false -- แตะแล้วแต่ยังไม่ได้ส่งเข้า Humanoid (ให้แตะเร็ว ๆ ไม่หาย)
+	Hud.bindHold(hud.jump, function()
+		jumpHeld = true
+		jumpTapPending = true
+	end, function()
+		jumpHeld = false
+	end)
+	RunService:BindToRenderStep(JUMP_RENDER_STEP_NAME, Enum.RenderPriority.Input.Value + 1, function()
+		local tapped = jumpTapPending
+		jumpTapPending = false
+		if not (jumpHeld or tapped) then
+			return
+		end
+		local _, humanoid = ownCharacter()
+		if humanoid == nil or humanoid.Health <= 0 then
+			return
+		end
+		humanoid.Jump = true
+		-- แตะตอนยืนบนพื้น: สั่งสถานะกระโดดตรง ๆ ด้วย กันถูกตัวควบคุมของ Roblox ล้างค่า Jump ทับในเฟรมเดียวกัน
+		if tapped and humanoid.FloorMaterial ~= Enum.Material.Air then
+			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+	end)
 	-- กดปุ่มตามสถานการณ์: ชุบ = กดค้าง · ถวาย/หยิบ = กดครั้งเดียว (ส่งเจตนาให้เซิร์ฟเวอร์ตรวจ)
 	local function contextPressed()
 		if contextIsRevive then
@@ -413,23 +471,22 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 		combat.firecrackers = if type(payload.firecrackers) == "number" then payload.firecrackers else 0
 		combat.reloadEndsAt = if type(payload.reloadEndsAt) == "number" then payload.reloadEndsAt else 0
 		combat.carrying = payload.carrying == true
-		if combat.carrying then
-			setAiming(false)
+		if combat.carrying or combat.slot ~= SLOT_GUN then
+			setAiming(false) -- ถือของ หรือเซิร์ฟเวอร์สลับไปช่องอื่น (เช่นประทัดหมด) = เลิกเล็ง/ซูม
 		end
 	end)
 
 	fxRemote.OnClientEvent:Connect(function(origin: any, ends: any)
-		-- ข้อความแบบตาราง {kind = "swing", character = ...} = ท่าฟาดไม้กวดของผู้เล่นคนอื่น
+		-- ข้อความแบบตาราง {kind = "swing"/"throw", character = ...} = ท่าฟาดไม้กวด/ท่าขว้างประทัดของผู้เล่นคนอื่น
 		if type(origin) == "table" then
 			local message = origin :: { [any]: any }
-			local swinger = message.character
-			if
-				message.kind == "swing"
-				and typeof(swinger) == "Instance"
-				and swinger:IsA("Model")
-				and swinger ~= player.Character
-			then
-				Fx.broomSwing(swinger)
+			local actor = message.character
+			if typeof(actor) == "Instance" and actor:IsA("Model") and actor ~= player.Character then
+				if message.kind == "swing" then
+					Fx.broomSwing(actor)
+				elseif message.kind == "throw" then
+					pose.playThrow(actor)
+				end
 			end
 			return
 		end
@@ -469,7 +526,6 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 	local lastOverlayKey = ""
 	local lastLabelKey = ""
 	local lastAmmoKey = ""
-	local lastThrowEnabled: boolean? = nil
 	local lastCrosshair: boolean? = nil
 	local lastProgress: number? = nil
 	local lastProgressText = ""
@@ -550,11 +606,10 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 			end
 			hud.setAmmoText(ammoText)
 		end
-		local throwEnabled = combat.firecrackers > 0 and stateName == "Alive"
-		if throwEnabled ~= lastThrowEnabled then
-			lastThrowEnabled = throwEnabled
-			hud.setThrowEnabled(throwEnabled)
-		end
+		-- บอก Pose ว่ากดเล็งอยู่ไหม (ท่าสองมือ + ส่งให้เซิร์ฟเวอร์ลดการกระจายกระสุน) · เล็กได้เฉพาะตอนถือปืน
+		pose.setAiming(aiming and combat.slot == SLOT_GUN)
+		-- ปุ่มกระโดดของเรา: โชว์เมื่อมีชีวิตปกติและเป็นอุปกรณ์สัมผัส (คอมใช้ Space) · ห้องรอก็โชว์
+		hud.setJumpVisible(character ~= nil and stateName == "Alive" and UserInputService.TouchEnabled)
 		local crosshairVisible = stateName == "Alive"
 		if crosshairVisible ~= lastCrosshair then
 			lastCrosshair = crosshairVisible

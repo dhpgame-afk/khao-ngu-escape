@@ -7,6 +7,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local Pose = require(script.Parent.Pose)
 
 local Fx = {}
 
@@ -181,7 +182,8 @@ function Fx.broomSwing(character: Model)
 	end
 	activeSwings[character] = {
 		motor = motor,
-		baseC0 = if motor ~= nil then motor.C0 else CFrame.identity,
+		-- ถามจาก Pose: ถ้าแขนยังค้างท่ายกปืนอยู่ ต้องใช้ C0 เดิมก่อนแก้ ไม่ใช่ท่ายกปืน
+		baseC0 = if motor ~= nil then Pose.baseC0(motor) else CFrame.identity,
 		broomWeld = weld,
 		baseWeldC0 = if weld ~= nil then weld.C0 else CFrame.identity,
 		startClock = os.clock(),
