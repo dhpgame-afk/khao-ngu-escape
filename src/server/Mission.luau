@@ -28,6 +28,7 @@ local MissionCfg = Config.Mission
 local LaunchCfg = Config.Launch
 local MonkCfg = Config.Monk
 local RocketCfg = Config.Rocket
+local monkeysEnabled = Config.Monkey.Enabled -- false = ปิดระบบลิง: ไม่มีลิงบุกระหว่างนับถอยหลังบั้งไฟ
 
 export type Phase = "Lobby" | "Launching" | "InMission" | "Rocket" | "Results"
 
@@ -53,6 +54,7 @@ local landingZ = 0
 local landingIsDefault = true -- หัวห้องยังไม่ได้เลือกเอง → ตามกุฏิเมื่อโหลดจุดสำคัญเสร็จ
 local missionLanding: Vector3? = nil -- จุดลงจริง (หลัง raycast ลงพื้น) ของภารกิจที่กำลังเล่น
 local countdownEndsClock: number? = nil -- os.clock ที่นับถอยหลังครบ (nil = ไม่ได้นับ)
+local missionEndsClock: number? = nil -- os.clock ที่หมดเวลาภารกิจ 15 นาที (nil = ไม่ได้นับ)
 local countdownId = 0 -- เพิ่มทุกครั้งที่เริ่ม/ยกเลิก กัน task.delay เก่ามาทำงานซ้ำ
 local launchRunId = 0 -- เพิ่มทุกครั้งที่เริ่ม/ยกเลิกการยิง กันลูปบินเก่าทำงานต่อ
 local markerPositions: { [string]: Vector3 } = {}
@@ -295,6 +297,7 @@ local function buildSnapshot(forPlayer: Player): { [string]: any }
 		readyCount = readyCount,
 		total = #eligible,
 		countdownEndsAt = if endsClock ~= nil then serverTimeOf(endsClock) else 0,
+		missionEndsAt = if missionEndsClock ~= nil then serverTimeOf(missionEndsClock) else 0,
 		markers = markerList,
 		offered = offered, -- ถวายอาหารพระแล้ว (client ใช้เปลี่ยนข้อความเป้าหมาย)
 		rocket = buildRocketInfo(forPlayer), -- ช่วง Rocket: นับถอยหลัง/ใครมัดตัวแล้ว/ถุงเงิน-ขนมขึ้นบั้งไฟไหม
@@ -444,6 +447,7 @@ function Mission.endMission()
 	readySet = {}
 	missionLanding = nil
 	offered = false
+	missionEndsClock = nil
 	step("defaultLanding", function()
 		landingX, landingZ = defaultLanding()
 	end)
@@ -595,6 +599,7 @@ local function runLaunch(runId: number, passengers: { Player })
 			Combat.setLocked(player, false)
 		end
 	end
+	missionEndsClock = os.clock() + MissionCfg.TimeLimitSeconds -- เริ่มจับเวลาภารกิจ 15 นาทีตอนลงพื้น
 	setPhase("InMission")
 end
 
@@ -755,7 +760,19 @@ local function sendToast(text: string, seconds: number)
 	end
 end
 
+-- โต๊ะรับอาหารในกุฏิ (ของที่เจ้าของทำใน Studio) · nil = ไม่มี → ถวายได้เฉพาะที่พระ
+local function findCottageTop(): BasePart?
+	local group = Workspace:FindFirstChild(MonkCfg.CottageFolderName)
+	local tableModel = if group ~= nil then group:FindFirstChild(MonkCfg.CottageTableName) else nil
+	local top = if tableModel ~= nil then tableModel:FindFirstChild(MonkCfg.CottageTopName) else nil
+	if top ~= nil and top:IsA("BasePart") then
+		return top
+	end
+	return nil
+end
+
 -- client ส่งแค่เจตนา (ไม่มีค่าแนบมา) · เซิร์ฟเวอร์ตรวจช่วงภารกิจ คนถือ ระยะ และว่าถวายไปแล้วหรือยัง
+-- ถวายได้ 2 จุด (พระ / โต๊ะในกุฏิ) ได้ผลเหมือนกัน: ถุงเงิน + ขนมออกที่ข้างพระ · ระยะคิดจากตำแหน่งตัวละครฝั่งเซิร์ฟเวอร์
 local function onOfferFood(player: Player)
 	if not RateLimit.allow(player, "OfferFood", MonkCfg.OfferMinIntervalSeconds) then
 		return
@@ -771,7 +788,13 @@ local function onOfferFood(player: Player)
 	if root == nil or monkPosition == nil then
 		return
 	end
-	if (root.Position - monkPosition).Magnitude > MonkCfg.OfferRange + Config.Carry.RangeTolerance then
+	local range = MonkCfg.OfferRange + Config.Carry.RangeTolerance
+	local nearOfferPoint = (root.Position - monkPosition).Magnitude <= range
+	if not nearOfferPoint then
+		local top = findCottageTop()
+		nearOfferPoint = top ~= nil and (root.Position - top.Position).Magnitude <= range
+	end
+	if not nearOfferPoint then
 		return
 	end
 
@@ -786,7 +809,34 @@ local function onOfferFood(player: Player)
 			.. " ห่อ — บั้งไฟพร้อมแล้ว!",
 		MonkCfg.ToastSeconds
 	)
+	-- เสียงติ๊งตอนถวายสำเร็จ (ExchangeAudio ฝั่ง client เล่นเมื่อได้ success = true) · ข้อความไม่ถูกแสดง ใช้แค่เสียง
+	Remotes.remoteEvent("ExchangeNotice"):FireClient(player, "ถวายอาหารสำเร็จ", true)
 	broadcast()
+end
+
+-- ผูกโต๊ะในกุฏิ: กดปุ่ม (ProximityPrompt) บนโต๊ะ = ถวาย · ตัวปุ่มรับชุดสายรัดของผู้ช่วย AI ปิดไว้ (ระบบนั้นไม่ใช้)
+local function setupCottage()
+	local group = Workspace:FindFirstChild(MonkCfg.CottageFolderName)
+	if group == nil then
+		return
+	end
+	local top = findCottageTop()
+	local prompt = if top ~= nil then top:FindFirstChild(MonkCfg.CottagePromptName) else nil
+	if prompt ~= nil and prompt:IsA("ProximityPrompt") then
+		prompt.ActionText = MonkCfg.CottagePromptActionText
+		prompt.ObjectText = MonkCfg.CottagePromptObjectText
+		prompt.Triggered:Connect(onOfferFood)
+	end
+	-- ปิดปุ่มรับชุดสายรัดทุกอันในกุฏิ รวมถึงอันที่เจ้าของเพิ่มเข้ามาทีหลัง
+	local function disableHarnessPrompt(descendant: Instance)
+		if descendant:IsA("ProximityPrompt") and descendant.Name == "CollectHarnessPrompt" then
+			descendant.Enabled = false
+		end
+	end
+	for _, descendant in group:GetDescendants() do
+		disableHarnessPrompt(descendant)
+	end
+	group.DescendantAdded:Connect(disableHarnessPrompt)
 end
 
 -- ===== บั้งไฟ: จุดชนวน → นับถอยหลัง → มัดตัว → ยิงขึ้นฟ้า → สรุปผล =====
@@ -855,6 +905,7 @@ local function finishRocket(runId: number)
 		abortMissingRocket()
 		return
 	end
+	Rocket.setCircleVisible(false) -- หมดเวลามัดตัว: ซ่อนวงกลมบอกตำแหน่ง
 	rocketLaunching = true -- ห้ามมัดตัวเพิ่ม · Rescue หยุดทำงาน (getPhase คืน "RocketLaunch")
 	-- ผลถูกล็อกแล้ว: ทุกคนยิงไม่ได้ (กันฆ่าลิงเพิ่มเงินหลังคิดรางวัลไปแล้ว)
 	for player in participants do
@@ -908,6 +959,7 @@ local function runRocket(runId: number)
 		end
 		local now = os.clock()
 		Rocket.validate(isAliveForTie) -- คนที่ตาย/เกิดใหม่หลุดจากจุดมัด ที่ว่างคืนให้คนอื่น
+
 		if not tieWindowAnnounced and rocketEndsClock - now <= RocketCfg.TieWindowSeconds then
 			tieWindowAnnounced = true
 			sendToast(
@@ -915,8 +967,8 @@ local function runRocket(runId: number)
 				RocketCfg.ToastSeconds
 			)
 		end
-		if now >= nextRaidClock then
-			-- ลิงบุกระหว่างนับถอยหลัง: เรียกจากรังที่ใกล้ฐานบั้งไฟที่สุด (Monkeys เคารพเพดาน MaxTotal)
+		if monkeysEnabled and now >= nextRaidClock then
+			-- ลิงบุกระหว่างนับถอยหลัง: ทุก RaidIntervalSeconds เรียกจากรังที่ใกล้ฐานบั้งไฟที่สุด (Monkeys เคารพเพดาน MaxTotal)
 			nextRaidClock = now + RocketCfg.RaidIntervalSeconds
 			local padPosition = Rocket.getPosition()
 			if padPosition ~= nil then
@@ -940,11 +992,13 @@ local function startRocketCountdown()
 	resultsPayload = nil
 	tieWindowAnnounced = false
 	Rocket.setLit(true) -- ประกายที่สายชนวน
+	Rocket.setCircleVisible(true) -- วงกลมรอบบั้งไฟ: บอกตำแหน่งที่ต้องยืนเพื่อกดมัดตัวเท่านั้น (ไม่มัดอัตโนมัติ)
 	setPhase("Rocket")
 	sendToast(
 		"จุดชนวนบั้งไฟแล้ว! ยื้อไว้ แล้วมัดตัวขึ้นบั้งไฟใน "
 			.. RocketCfg.TieWindowSeconds
-			.. " วิสุดท้าย — ลิงกำลังบุก!",
+			.. " วิสุดท้าย"
+			.. (if monkeysEnabled then " — ลิงกำลังบุก!" else ""),
 		RocketCfg.ToastSeconds
 	)
 
@@ -1145,6 +1199,37 @@ local function startVoidLoop()
 	end)
 end
 
+-- จับเวลาภารกิจ 15 นาที: หมดเวลาช่วงเล่น (InMission / Rocket ที่ยังไม่ยิง) = ภารกิจล้มเหลว
+local function startMissionTimerLoop()
+	task.spawn(function()
+		while true do
+			task.wait(1)
+			-- ครอบด้วย xpcall: ถ้ารอบใดพัง ลูปต้องไม่ตาย
+			local ok, err = xpcall(function()
+				if missionEndsClock == nil then
+					return
+				end
+				if phase ~= "InMission" and phase ~= "Rocket" then
+					return
+				end
+				if phase == "Rocket" and rocketLaunching then
+					return -- กำลังยิงบั้งไฟ: ผลถูกล็อกแล้ว ไม่ตัดกลางคัน
+				end
+				if os.clock() >= missionEndsClock then
+					sendToast(
+						"หมดเวลาภารกิจ! ภารกิจล้มเหลว",
+						RocketCfg.ToastSeconds
+					)
+					Mission.endMission()
+				end
+			end, debug.traceback)
+			if not ok then
+				warn("[Mission] timer loop error:", err)
+			end
+		end
+	end)
+end
+
 -- ===== API ให้ระบบอื่น =====
 
 function Mission.getPhase(): Phase
@@ -1159,6 +1244,25 @@ end
 -- ใช้ร้านค้า/แลกขนมได้ไหม: ต้องอยู่ช่วงห้องรอ และผู้เล่นคนนี้อยู่ในห้องรอ
 function Mission.isInLobby(player: Player): boolean
 	return phase == "Lobby" and isLobbyMember(player)
+end
+
+-- สรุปห้องรอสำหรับจอบนกำแพงห้องรอ (LobbyManager) · คืน (ช่วงภารกิจ, จำนวนที่พร้อม, จำนวนผู้เล่นในห้องรอ, วินาทีที่เหลือก่อนยิง)
+function Mission.getLobbySummary(): (Phase, number, number, number)
+	local readyCount = 0
+	local total = 0
+	for _, player in lobbyOrder do
+		if isLobbyMember(player) then
+			total += 1
+			if readySet[player] == true then
+				readyCount += 1
+			end
+		end
+	end
+	local secondsLeft = 0
+	if countdownEndsClock ~= nil then
+		secondsLeft = math.max(0, math.ceil(countdownEndsClock - os.clock()))
+	end
+	return phase, readyCount, total, secondsLeft
 end
 
 function Mission.init()
@@ -1181,8 +1285,10 @@ function Mission.init()
 	Remotes.remoteEvent("MissionSetReady").OnServerEvent:Connect(onSetReady) -- (boolean)
 	Remotes.remoteEvent("MissionSetLanding").OnServerEvent:Connect(onSetLanding) -- (x: number, z: number)
 	Remotes.remoteEvent("OfferFood").OnServerEvent:Connect(onOfferFood) -- ()
+	Remotes.remoteEvent("ExchangeNotice") -- สร้างไว้ล่วงหน้า (ExchangeAudio ฝั่ง client รอฟังเสียงติ๊งตอนถวายสำเร็จ)
+	setupCottage()
 	Remotes.remoteEvent("RocketIgnite").OnServerEvent:Connect(onRocketIgnite) -- () จุดชนวนบั้งไฟ
-	Remotes.remoteEvent("RocketTie").OnServerEvent:Connect(onRocketTie) -- () มัดตัวขึ้นบั้งไฟ
+	Remotes.remoteEvent("RocketTie").OnServerEvent:Connect(onRocketTie) -- () มัดตัวขึ้นบั้งไฟ (กดปุ่มเองในช่วง TieWindowSeconds วิสุดท้าย · วงกลมรอบบั้งไฟเป็นแค่ภาพบอกตำแหน่ง)
 	Remotes.remoteEvent("RocketUntie").OnServerEvent:Connect(onRocketUntie) -- () แก้มัดตัวเอง (ก่อนยิงเท่านั้น)
 
 	-- คนที่มัดตัวบนบั้งไฟแล้ว: ไม่รับดาเมจ (ไม่ล้มค้างบนบั้งไฟ) · หยิบ/วางของไม่ได้ (ของที่ถือติดไปกับบั้งไฟ)
@@ -1193,7 +1299,10 @@ function Mission.init()
 	PlayerHealth.addReviveGuard(Rocket.isTied) -- คนที่มัดตัวอยู่ชุบเพื่อนไม่ได้ (ฝั่ง client ปุ่มเป็น "แก้มัด")
 	Carry.setLockGuard(Rocket.isTied)
 	Monkeys.setRaidTargetExcluded(Rocket.isTied) -- ลิงบุกไม่เลือกคนที่มัดตัวบนบั้งไฟเป็นเป้า (ตีไม่เข้าอยู่แล้ว)
-	AntiTeleport.init(Mission.isInPlay)
+	-- AntiTeleport ปิดตามคำสั่งเจ้าของ (ใช้แอดมินจัดการแทน) — เปิดกลับได้ที่ Config.AntiCheat.Enabled
+	if Config.AntiCheat.Enabled then
+		AntiTeleport.init(Mission.isInPlay)
+	end
 	toastEvent = Remotes.remoteEvent("MissionToast") -- server → ผู้ร่วมภารกิจ: { text: string, seconds: number }
 
 	-- กลับเข้าแมพหลังตาย (เพื่อนโทรเรียก / หนังสติ๊ก 40 วิ) — ส่งฟังก์ชันของ Mission ให้ Rescue ใช้ (กัน require วนกัน)
@@ -1236,6 +1345,7 @@ function Mission.init()
 
 	startBoundsLoop()
 	startVoidLoop()
+	startMissionTimerLoop()
 
 	-- โหลดจุดสำคัญในเธรดแยก ไม่บล็อกการเริ่มระบบอื่น · เสร็จแล้วอัปเดตจุดลงเริ่มต้นและแจ้ง client
 	task.spawn(function()

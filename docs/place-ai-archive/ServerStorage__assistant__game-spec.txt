@@ -1,0 +1,30 @@
+# Candy Trail — 3D delivery and rocket survival trial
+
+## Rules and flow
+Gameplay starts immediately. The player carries the required food basket to the cottage's visible exchange table. The friendly ordinary cottage keeper accepts it and gives one fixed launch-harness kit as the reward. The player carries that kit to the marked rocket and boards its enclosed passenger seat; a built-in safety harness secures the seated character inside the pod (never tied outside to a rocket or firework). Boarding starts a visible 60-second countdown. During the countdown, enemies attack in distinct waves. Survive until zero, then play a safe launch/transition and return the character to the starting point as the checkpoint test. If the player's health reaches zero, return them to the start and let them retry the trial. Stop at the return point; later journey steps are out of scope until this test passes.
+
+## Content
+- Existing editable map, cottage/table, keeper, rocket area, player controls, health, and enemy characters.
+- One fixed launch-harness kit reward; one enclosed rocket passenger seat with built-in restraint; 60-second survival trial; enemy waves; return-to-start checkpoint.
+
+## Art and sound
+- `LaunchHarnessKit`: clearly readable carried reward prop, distinct from a rocket or explosive.
+- Use clear success, harness-lock, wave/countdown, and launch cues with existing or prepared SFX.
+
+## Mood
+Warm, playful, cartoon adventure. Rocket sequence is fictional and protected by an enclosed seat and built-in safety harness.
+
+## Acceptance
+- Food delivery gives the launch-harness kit once, with visible acknowledgement.
+- Carrying the kit to the rocket lets the player board and secure into the enclosed seat; the countdown begins only after boarding.
+- The UI shows the full 60-second timer and current wave; enemies arrive in distinct waves while time remains.
+- Surviving the timer triggers a clear launch/transition and returns the character to the start point. Health depletion returns the player to start for a retry.
+- The trial ends at the start point, with no later stage started automatically. Existing map, editable structures, and unrelated controls remain unchanged.
+
+## Ownership
+### Scene
+Existing editable map, cottage exchange table, keeper, rocket enclosure/seat, spawn point, enemies, and reward prop placement.
+### UI
+Food delivery feedback, carried-item objective, board/secure prompt, 60-second timer, wave indicator, success/failure and return feedback. No title or start screen.
+### Scripting
+Fixed reward grant, item carrying, safe boarding/restraint, countdown, enemy waves, survival/failure handling, one-time completion, and return to spawn.

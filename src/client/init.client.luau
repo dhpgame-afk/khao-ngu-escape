@@ -11,17 +11,21 @@ local MissionHud = require(script.MissionHud)
 local RescueUi = require(script.RescueUi)
 local NavMap = require(script.NavMap)
 local ResultsUi = require(script.ResultsUi)
+local ButtonSettings = require(script.ButtonSettings)
+local AdminPanel = require(script.AdminPanel)
 
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local dataChanged = remotes:WaitForChild("DataChanged") :: RemoteEvent
 local getMyData = remotes:WaitForChild("GetMyData") :: RemoteFunction
 
 local hud = Hud.create()
+local buttonSettings = ButtonSettings.start(hud)
 local missionHud = MissionHud.start(hud)
 local controls = Controls.start(hud, missionHud)
 local rescueUi = RescueUi.start()
 local navMap = NavMap.start(rescueUi)
 local resultsUi = ResultsUi.start()
+AdminPanel.start() -- แผงแอดมิน (ปุ่มโผล่เฉพาะแอดมิน · เซิร์ฟเวอร์ตรวจสิทธิ์ทุกคำสั่ง)
 -- สถานะภารกิจจากเซิร์ฟเวอร์ (MissionState) ส่งต่อให้ HUD ภารกิจ แผนที่เล็งหนังสติ๊ก และแผนที่นำทาง
 local lobbyUi = LobbyUi.start(hud, function(snapshot: { [string]: any })
 	missionHud.onSnapshot(snapshot)
@@ -36,6 +40,7 @@ local function onData(payload: any)
 		Hud.showDataWarning(payload.message)
 	end
 	controls.onData(payload)
+	buttonSettings.onData(payload) -- ตำแหน่ง/ขนาดปุ่มที่ผู้เล่นปรับเอง (เมนูปรับปุ่มมือถือ)
 	lobbyUi.onData(payload)
 	missionHud.onData(payload)
 end

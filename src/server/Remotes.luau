@@ -40,4 +40,23 @@ function Remotes.remoteFunction(name: string): RemoteFunction
 	return remote
 end
 
+-- Remote ของเมนูหลัก/ตั้งค่าที่เจ้าของทำใน Studio อยู่ใน ReplicatedStorage.LobbyRemotes (แยกจาก Remotes ของภารกิจ)
+-- มีอยู่แล้วในเพลซ → ใช้ของเดิม · ไม่มี (เพลซเปล่า) → สร้างให้ตอนเริ่มเซิร์ฟเวอร์
+function Remotes.lobbyRemote(className: string, name: string): Instance
+	local folder = ReplicatedStorage:FindFirstChild("LobbyRemotes")
+	if folder == nil then
+		folder = Instance.new("Folder")
+		folder.Name = "LobbyRemotes"
+		folder.Parent = ReplicatedStorage
+	end
+	local existing = folder:FindFirstChild(name)
+	if existing ~= nil and existing.ClassName == className then
+		return existing
+	end
+	local remote = Instance.new(className)
+	remote.Name = name
+	remote.Parent = folder
+	return remote
+end
+
 return Remotes

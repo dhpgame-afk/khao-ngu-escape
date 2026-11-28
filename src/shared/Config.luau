@@ -13,6 +13,27 @@ export type GunDef = {
 	fireRate: number, -- นัดต่อวินาที
 }
 
+-- รูปทรงปืนที่ประกอบจาก Part ล้วน ๆ (ใช้ทั้งปืนในมือและปืนที่เหน็บ/สะพายบนตัว)
+export type GunVisualDef = {
+	BodySize: Vector3,
+	BodyColor: Color3,
+	GripSize: Vector3,
+	GripColor: Color3,
+	BarrelLength: number,
+	BarrelThickness: number,
+	BarrelColor: Color3,
+	MagazineSize: Vector3?,
+	MagazineColor: Color3?,
+}
+
+-- ตำแหน่งปืนที่ไม่ได้ถือ (เหน็บ/สะพาย) บนตัวละคร
+export type HolsterPlacement = {
+	Anchor: string, -- "Waist" (เอว) หรือ "Back" (หลัง)
+	Offset: Vector3, -- ตำแหน่งจุดจับของปืนเทียบกับกลางชิ้นส่วนลำตัว (แกน +X = ขวาของตัวละคร · -Z = หน้า · +Z = หลัง)
+	PitchDegrees: number, -- หมุนรอบแกน X: -90 = ปากกระบอกชี้ลง · +90 = ชี้ขึ้น · 0 = ชี้ไปข้างหน้า
+	RollDegrees: number, -- เอียงในระนาบลำตัวหลัง Pitch (ใช้ทำปืนยาวไขว้กันบนหลัง)
+}
+
 local Guns: { [string]: GunDef } = {
 	BBPistol = {
 		id = "BBPistol",
@@ -184,6 +205,7 @@ local CarryItems: { [string]: ItemDef } = {
 }
 
 local Config = {
+	GameTitle = "หนีตายที่เขางู", -- ชื่อเกมบนจอ (เมนูหลัก) · ชื่อบน Roblox ตั้งตอน Publish
 	MaxPlayers = 4,
 
 	Player = {
@@ -195,6 +217,7 @@ local Config = {
 		RegenPerSecond = 2, -- TODO(ยังไม่ระบุ): อัตราฟื้นเลือดเอง
 		RegenDelaySeconds = 5, -- TODO(ยังไม่ระบุ): ไม่โดนตีนานเท่าไรถึงเริ่มฟื้น
 		WalkSpeed = 16, -- ความเร็วเดินปกติ (ค่ามาตรฐาน Roblox)
+		AimWalkSpeed = 8, -- ขณะเล็งปืน เดินได้อย่างเดียว (ช้าลง + กระโดดไม่ได้)
 		DownedHealth = 100, -- TODO(ยังไม่ระบุ — ค่าที่ตีความ): "เลือดตอนล้ม" ที่ลิงตีลดได้ หมดแล้วตายทันที
 		DownedWalkSpeed = 5, -- TODO(ยังไม่ระบุ): คนล้มคลานช้ากว่าปกติเท่าไร
 		ReviveRange = 8, -- TODO(ยังไม่ระบุ): ยืนห่างคนล้มไม่เกินกี่ stud ถึงชุบได้
@@ -203,6 +226,7 @@ local Config = {
 	},
 
 	Monkey = {
+		Enabled = true, -- true = เปิดระบบลิง (spawn + AI + ลิงบุกระหว่างนับถอยหลังบั้งไฟ) · ปิดกลับเป็น false ได้ทุกเมื่อ
 		MaxHealth = 50,
 		AttackDamage = 20,
 		DownedDamageMultiplier = 0.5, -- ลิงตีคนที่ล้ม ความเสียหายลด 50%
@@ -228,6 +252,20 @@ local Config = {
 		ChaseSpeed = 16, -- TODO(ยังไม่ระบุ): ความเร็ววิ่งไล่
 		SinkSeconds = 2, -- ใช้เวลาจมพื้นกี่วินาที
 		SinkDepth = 5, -- จมลงกี่ stud
+
+		-- กองหินรัง: Workspace.MapObjects.<FolderName>.<NamePrefix><เลขรัง> (เช่น MapObjects.MonkeyNests.MonkeyNest1)
+		-- ลิงเกิด/ถูกเรียกพวก/บุก จะโผล่จากกองหินนี้ · ถูกระเบิด (ประทัด) กองหินแตก รังนั้นเกิดลิงไม่ได้อีกจนเริ่มภารกิจใหม่
+		-- ถ้าไม่พบกองหินของรังไหน รังนั้นใช้พฤติกรรมเดิม (เกิดรอบจุด MapMarkers.NestN) และระเบิดทำลายไม่ได้
+		Pile = {
+			FolderName = "MonkeyNests",
+			NamePrefix = "MonkeyNest",
+			SpawnRingMin = 1.5, -- TODO(ยังไม่ระบุ): ลิงโผล่ห่างขอบกองหินอย่างน้อยกี่ stud
+			SpawnRingMax = 3.5, -- TODO(ยังไม่ระบุ): ลิงโผล่ห่างขอบกองหินมากสุดกี่ stud
+			HitsToBreak = 1, -- TODO(ยังไม่ระบุ): ถูกระเบิดกี่ครั้งกองหินถึงแตก (เจ้าของสั่ง: โดนระเบิดแตก = 1)
+			ScatterSpeed = 18, -- ก้อนหินกระเด็นออกด้านข้างเร็วแค่ไหน (stud/วิ)
+			ScatterUp = 14, -- ก้อนหินกระเด็นขึ้นเร็วแค่ไหน (stud/วิ)
+			DebrisSeconds = 6, -- เศษหินหายไปหลังแตกกี่วินาที
+		},
 	},
 
 	-- ขอบเขตแมพ (ศูนย์กลาง (0,0) · เหนือ = -Z · ตะวันออก = +X) ≈ 970 × 640 stud
@@ -297,7 +335,10 @@ local Config = {
 	},
 
 	-- กันโกงฝั่งเซิร์ฟเวอร์ (AntiTeleport / Combat): ตั้งให้หลวมพอที่เล่นปกติไม่โดนดึงกลับ (วิ่ง ลาดเอียง กระโดด เน็ตหน่วง)
+	-- เจ้าของสั่งปิด (2026-11-28 "ไม่ต้องมีระบบกันโกง ให้แอดมิน/GM จัดการ"): Enabled = false → ไม่เริ่ม AntiTeleport
+	-- และไม่ตรวจหัวห่างตัวใน Combat · โค้ดยังอยู่ เปิดกลับได้ด้วยการตั้งเป็น true
 	AntiCheat = {
+		Enabled = false,
 		TickSeconds = 0.2, -- รอบตรวจตำแหน่ง
 		SpeedMultiplier = 1.6, -- ยอมให้เร็วกว่า WalkSpeed กี่เท่า
 		SlackStuds = 10, -- ยอมเพิ่มต่อวินาที (ชดเชยเน็ตกระตุก/ลาดชัน) — เพดานต่อรอบ = (WalkSpeed × SpeedMultiplier + SlackStuds) × dt
@@ -415,6 +456,7 @@ local Config = {
 		LandingMinIntervalSeconds = 0.2, -- จำกัดความถี่คำขอเลือกจุดลง
 		StateRequestMinIntervalSeconds = 0.5, -- จำกัดความถี่ที่ client ขอสถานะห้องรอ
 		MarkerWaitSeconds = 10, -- รอ Workspace.MapMarkers ได้นานสุดเท่านี้ตอนเริ่มเซิร์ฟเวอร์
+		TimeLimitSeconds = 900, -- จับเวลาภารกิจ 15 นาที นับตอนลงพื้น (หมดเวลา = ภารกิจล้มเหลว)
 		ObjectsFolderName = "MissionObjects", -- โฟลเดอร์ใน Workspace เก็บของภารกิจ (ตะกร้า ฯลฯ) · ล้างตอนจบภารกิจ
 	},
 
@@ -505,6 +547,71 @@ local Config = {
 		SwingBroomExtraFactor = 0.4, -- ไม้กวดหมุนรอบจุดจับเพิ่มอีก (เท่าของมุมแขน) ให้ปัดเป็นวงกว้าง
 	},
 
+	-- ภาพปืนในมือ (ประกอบจาก Part ล้วน ๆ ไม่ใช้ asset) — ไม่มีผลกับการคิดความเสียหาย · แสดงเมื่อเลือกช่องปืนและยังมีชีวิต
+	-- แกนของปืน: ลำกล้องชี้ไปข้างหน้า (-Z) ด้ามห้อยลง (-Y) · ค่านี้ปรับแต่งรูปทรงแต่ละรุ่นได้
+	GunVisual = {
+		Holster = {
+			Guns = {
+				-- ปืนพก เหน็บเอวขวา ปากกระบอกชี้ลง
+				BBPistol = {
+					Anchor = "Waist",
+					Offset = Vector3.new(1.05, 0.15, 0),
+					PitchDegrees = -90,
+					RollDegrees = 0,
+				},
+				-- ปืนยาว 2 กระบอก สะพายหลังไขว้กัน (ลูกซองเอียงไปทางหนึ่ง ปืนกลเอียงตรงข้าม)
+				BBShotgun = {
+					Anchor = "Back",
+					Offset = Vector3.new(-0.3, -0.6, 0.75),
+					PitchDegrees = 90,
+					RollDegrees = 35,
+				},
+				BBSmg = {
+					Anchor = "Back",
+					Offset = Vector3.new(0.3, -0.6, 0.85),
+					PitchDegrees = 90,
+					RollDegrees = -35,
+				},
+			} :: { [string]: HolsterPlacement },
+			-- ตัวละคร R6 (Torso เดียว กลางตัวสูงกว่า R15 ส่วนเอว) เลื่อนเพิ่มจาก Offset ตามจุดเกาะ
+			R6Shift = { Waist = Vector3.new(0, -0.9, 0), Back = Vector3.new(0, 0.3, 0) } :: { [string]: Vector3 },
+		},
+		GripOffsetR15 = Vector3.new(0, -0.1, 0), -- จุดจับบน RightHand
+		GripOffsetR6 = Vector3.new(0, -1, 0), -- จุดจับบน Right Arm (ปลายแขน)
+		TiltDegrees = 12, -- เอียงปากลำกล้องขึ้นจากแนวราบเล็กน้อย (ตอนแขนห้อยลง)
+		Guns = {
+			BBPistol = {
+				BodySize = Vector3.new(0.45, 0.65, 1.0),
+				BodyColor = Color3.fromRGB(62, 64, 70),
+				GripSize = Vector3.new(0.35, 0.55, 0.4),
+				GripColor = Color3.fromRGB(120, 82, 46),
+				BarrelLength = 0.6,
+				BarrelThickness = 0.2,
+				BarrelColor = Color3.fromRGB(48, 50, 55),
+			},
+			BBShotgun = {
+				BodySize = Vector3.new(0.5, 0.6, 1.6),
+				BodyColor = Color3.fromRGB(105, 72, 42),
+				GripSize = Vector3.new(0.35, 0.5, 0.45),
+				GripColor = Color3.fromRGB(120, 82, 46),
+				BarrelLength = 1.0,
+				BarrelThickness = 0.26,
+				BarrelColor = Color3.fromRGB(58, 60, 66),
+			},
+			BBSmg = {
+				BodySize = Vector3.new(0.55, 0.75, 1.4),
+				BodyColor = Color3.fromRGB(52, 54, 60),
+				GripSize = Vector3.new(0.35, 0.6, 0.4),
+				GripColor = Color3.fromRGB(120, 82, 46),
+				BarrelLength = 0.7,
+				BarrelThickness = 0.22,
+				BarrelColor = Color3.fromRGB(44, 46, 52),
+				MagazineSize = Vector3.new(0.3, 0.7, 0.35), -- ซองกระสุนห้อยใต้ตัวปืน (ไม่มี = ไม่สร้าง)
+				MagazineColor = Color3.fromRGB(70, 72, 78),
+			},
+		} :: { [string]: GunVisualDef },
+	},
+
 	Combat = {
 		MaxRange = 300, -- TODO(ยังไม่ระบุ): ระยะกระสุนไกลสุด (stud)
 		ReloadSeconds = 1.5, -- TODO(ยังไม่ระบุ): เวลาเปลี่ยนแม็ก
@@ -514,6 +621,14 @@ local Config = {
 		MenuMinIntervalSeconds = 0.2, -- กัน spam remote เปลี่ยนช่อง/เปลี่ยนแม็ก
 		FireRateTolerance = 0.85, -- ยอมให้ยิงเร็วกว่ากำหนดนิดหน่อย (ชดเชยเน็ตกระตุก)
 		TracerSeconds = 0.08, -- เส้นกระสุนอยู่นานเท่านี้
+	},
+
+	-- กระโจนหลบ: กดปุ่มกระโดด 2 ครั้งติดภายในหน้าต่างเวลานี้ = พุ่งหลบไปทางที่กำลังเดิน (ยืนนิ่ง = ทางที่หันหน้า)
+	Dodge = {
+		DoubleTapWindowSeconds = 0.35, -- กดกระโดด 2 ครั้งห่างกันไม่เกินนี้ = หลบ
+		CooldownSeconds = 1, -- หลบซ้ำได้ห่างกันอย่างน้อยเท่านี้
+		Speed = 30, -- ความเร็วพุ่ง (ต้องไม่เกิน Player.WalkSpeed × AntiCheat.SpeedMultiplier + AntiCheat.SlackStuds = 35.6 ไม่งั้นโดน AntiTeleport ดึงกลับ)
+		Seconds = 0.25, -- ระยะเวลาพุ่ง
 	},
 
 	Hud = {
@@ -547,7 +662,15 @@ local Config = {
 	Monk = {
 		Name = "Monk", -- ชื่อโมเดลใน Workspace.MapObjects (สร้างตั้งแต่เริ่มเซิร์ฟเวอร์) · ถ้าเจ้าของทำโมเดลชื่อนี้เอง ระบบใช้ของเจ้าของ
 		StepsGapStuds = 3, -- พระยืนบนพื้นดินหน้าบันไดกุฏิ ห่างจากปลายบันไดเท่านี้ (ปลายบันไดคิดจากกุฏิที่สร้างจริง · ถ้ากุฏิเจ้าของทำเอง ใช้ครึ่งความลึก + StepCount × StepDepth)
-		OfferRange = 14, -- คนถือตะกร้ายืนห่างพระไม่เกินกี่ stud ถึงถวายได้
+		OfferRange = 14, -- คนถือตะกร้ายืนห่างพระ (หรือโต๊ะบ้านเจ้าของ) ไม่เกินกี่ stud ถึงถวายได้
+		-- โต๊ะรับอาหารในกุฏิ (ของที่เจ้าของทำใน Studio: Workspace.CottageCharacters.CottageExchangeTable.DeliveryTabletop)
+		-- เป็นจุดถวายอีกจุดหนึ่ง ได้ผลเหมือนถวายที่พระทุกอย่าง (ถุงเงิน + ขนม 4 ห่อ ออกที่พระ) · ไม่พบโต๊ะ = ใช้เฉพาะพระ
+		CottageFolderName = "CottageCharacters",
+		CottageTableName = "CottageExchangeTable",
+		CottageTopName = "DeliveryTabletop",
+		CottagePromptName = "PlaceFoodPrompt", -- ProximityPrompt บนโต๊ะ (กดแล้ว = ถวาย)
+		CottagePromptActionText = "ถวายอาหาร",
+		CottagePromptObjectText = "โต๊ะในกุฏิ",
 		OfferMinIntervalSeconds = 0.5,
 		LabelText = "พระ",
 		RobeColor = Color3.fromRGB(235, 125, 20), -- จีวรสีส้มเหลือง
@@ -594,7 +717,10 @@ local Config = {
 		WatchdogExtraSeconds = 15, -- ตัวเฝ้า: ถ้าเลย (นับถอยหลัง + ยิง + สรุปผล) ไปอีกเท่านี้แล้วยังไม่กลับห้องรอ → บังคับจบภารกิจ
 
 		-- ตัวมัดตัว: ผู้เล่นที่มัดแล้วถูกตรึงไว้ที่จุดมัด (Anchored) ยิงได้แต่ขยับไม่ได้ · ไม่รับดาเมจ (จึงไม่ล้มค้างบนบั้งไฟ)
-		TieWindowSeconds = 15, -- มัดตัวได้เฉพาะ 15 วิสุดท้ายของการนับถอยหลัง (ก่อนหน้านั้นต้องยื้อ)
+		TieWindowSeconds = 15, -- มัดตัวได้เฉพาะ 15 วิสุดท้ายของการนับถอยหลัง (ก่อนหน้านั้นต้องยื้อ) · กดมัดเองด้วยปุ่ม
+		CircleRadius = 12, -- รัศมีวงกลมรอบบั้งไฟ: ภาพบอกตำแหน่งที่ยืนกดมัดตัวได้ (ไม่มัดอัตโนมัติ) (stud)
+		CircleColor = Color3.fromRGB(255, 210, 90),
+		CircleTransparency = 0.75,
 		TieRootHeight = 3.3, -- วาง HumanoidRootPart สูงจากจุดมัด (วงกลมบนพื้นแท่น) เท่านี้
 
 		-- ควัน/ประกาย (ParticleEmitter ฝั่งเซิร์ฟเวอร์ ปิดไว้จนจุดชนวน) — ประหยัดเครื่อง: อัตราต่ำ
@@ -661,7 +787,7 @@ local Config = {
 		StoreName = "PlayerData_v1",
 		StudioStoreSuffix = "_studio", -- ใน Studio ใช้ที่เก็บ "PlayerData_v1_studio" แยกจากเกมจริง
 		KeyPrefix = "u_",
-		CurrentVersion = 1,
+		CurrentVersion = 2, -- 2 = เพิ่มฟิลด์ uiLayout (ตำแหน่ง/ขนาดปุ่มบนจอ) · migration 1→2 อยู่ใน PlayerData.luau
 		AutosaveSeconds = 120,
 		LoadRetries = 5,
 		LoadRetryDelaySeconds = 3,
@@ -672,6 +798,47 @@ local Config = {
 		SaveWaitTimeoutSeconds = 40, -- รอเซฟที่ค้างอยู่ได้นานสุดเท่านี้
 		StudioAllowUnsaved = true, -- เฉพาะใน Studio: ต่อ DataStore ไม่ได้ก็เล่นทดสอบได้ แต่ไม่เซฟ
 		ShutdownMaxWaitSeconds = 25,
+	},
+
+	-- แอดมิน/GM (เจ้าของสั่ง 2026-11-28: ไม่ใช้ระบบกันโกง ให้แอดมินจัดการ) · สิทธิ์ตรวจฝั่งเซิร์ฟเวอร์ทุกคำสั่ง
+	-- เจ้าของเกม = เจ้าของ experience (กลุ่ม = เจ้าของกลุ่ม/rank 255) · ใน Studio ผู้เล่นทดสอบเป็นเจ้าของ
+	Admin = {
+		StoreName = "Admins_v1", -- DataStore รายชื่อแอดมินที่เจ้าของแต่งตั้ง (ใน Studio ต่อท้าย Data.StudioStoreSuffix)
+		StoreKey = "list",
+		PresetAdminUserIds = {} :: { number }, -- UserId ที่เป็นแอดมินเสมอ (ถอดผ่านในเกมไม่ได้ ต้องแก้ที่นี่)
+		MaxAdmins = 50, -- แอดมินที่แต่งตั้งในเกมได้สูงสุดกี่คน
+		StoreRetries = 3,
+		StoreRetryDelaySeconds = 2,
+		ListReloadMinSeconds = 30, -- โหลดรายชื่อแอดมินจาก DataStore ซ้ำได้ไม่ถี่กว่านี้ (ตอนมีคนเข้าเกม)
+		CommandMinIntervalSeconds = 0.25, -- จำกัดความถี่คำสั่งต่อผู้เล่น (กันงบ DataStore/เซิร์ฟเวอร์)
+		MaxGiveMoney = 100000, -- ส่งเงินได้ครั้งละไม่เกิน
+		MaxGiveSnacks = 15, -- ส่งขนมได้ครั้งละไม่เกิน (เกินเพดานที่เก็บได้ = แลกเงินตามกฎเดิม)
+		MaxSetMoney = 1000000000, -- ตั้งค่าเงินใหม่ได้สูงสุด
+		ReasonMaxChars = 100, -- เหตุผลเตะ/แบนยาวสุด
+		DefaultKickReason = "ถูกแอดมินเชิญออกจากเกม",
+		DefaultBanReason = "ถูกแอดมินแบนจากเกม",
+		-- ระยะเวลาแบน (วินาที · -1 = ถาวร) · คีย์ที่ client เลือกได้
+		BanDurations = { ["1d"] = 86400, ["7d"] = 604800, perm = -1 } :: { [string]: number },
+		TeleportOffset = Vector3.new(3, 2, 0), -- วาร์ปไปหา/ดึงมาหา: ลงห่างจากเป้าหมายเท่านี้
+		-- ค่าในแผงบนจอ (ฝั่ง client)
+		MoneyStep = 100,
+		DefaultGiveMoney = 100,
+		ListRefreshSeconds = 3, -- รายชื่อผู้เล่นในแผงอัปเดตทุกกี่วินาทีตอนเปิดอยู่
+	},
+
+	-- ตำแหน่ง/ขนาดปุ่มมือถือที่ผู้เล่นจัดเอง (เซฟใน PlayerData.uiLayout) — ชื่อต้องตรงกับปุ่มใน Client/ButtonSettings
+	UiLayout = {
+		ButtonNames = { "Fire", "Aim", "Reload", "Throw", "Context", "Eat", "Drop", "SlotBar" },
+		MinScale = 0.06,
+		MaxScale = 0.45,
+		SaveMinIntervalSeconds = 1, -- จำกัดความถี่คำขอเซฟต่อผู้เล่น
+	},
+
+	-- ตั้งค่าเมนูหลัก (ระดับเสียง / ซ่อนแถบ HUD) · เก็บใน PlayerData.settings
+	Settings = {
+		DefaultVolume = 0.7,
+		SaveMinIntervalSeconds = 0.5, -- จำกัดความถี่คำขอบันทึกต่อผู้เล่น (client ส่งแบบ debounce 0.7 วิ)
+		GetWaitSeconds = 10, -- ขอค่าตั้งค่าตอนข้อมูลยังโหลดไม่เสร็จ: รอได้นานสุดเท่านี้
 	},
 
 	Shop = {

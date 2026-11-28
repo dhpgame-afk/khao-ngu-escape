@@ -20,6 +20,7 @@ local PlayerHealth = require(script.PlayerHealth)
 local Combat = require(script.Combat)
 local Carry = require(script.Carry)
 local Snacks = require(script.Snacks)
+local Admin = require(script.Admin)
 
 PlayerData.init()
 Shop.init()
@@ -30,6 +31,8 @@ Combat.init()
 -- ถือของ + กินขนม: ใช้ได้เฉพาะช่วงภารกิจ (InMission) และเป็นผู้ร่วมภารกิจ — Mission เป็นคนตัดสิน
 Carry.init(Mission.canInteract, Mission.getSafeSpot)
 Snacks.init(Mission.canInteract)
+-- แผงแอดมิน/GM (เจ้าของแต่งตั้งแอดมินในเกมได้ · ทุกคำสั่งตรวจสิทธิ์ที่เซิร์ฟเวอร์)
+Admin.init()
 
 -- ระบบลิงและรังลิง
 local Monkeys = require(script.Monkeys)

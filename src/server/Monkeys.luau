@@ -1,10 +1,12 @@
 --!strict
 -- Monkeys: ลิงและรังลิง (ฝั่งเซิร์ฟเวอร์ตัดสินทุกอย่าง)
 -- - รัง 4 รัง อ่านตำแหน่งจาก workspace.MapMarkers.Nest1..Nest4
+-- - กองหินรัง (Workspace.MapObjects.MonkeyNests.MonkeyNest1..4): ลิงโผล่จากกองหิน · ถูกระเบิดแตก → รังนั้นเกิดลิงไม่ได้
 -- - AI ทั้งหมดอัปเดตในลูปเดียวเป็นรอบ (AiTickSeconds) ไม่ใช้ลูปต่อตัว เพื่อไม่หน่วงมือถือ
 -- - ลิงที่ไกลผู้เล่นทุกคนเกิน SleepDistance จะหยุดคิด
 
 local CollectionService = game:GetService("CollectionService")
+local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -13,7 +15,17 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local PlayerData = require(script.Parent.PlayerData)
 local PlayerHealth = require(script.Parent.PlayerHealth)
 local MC = Config.Monkey
+local PC = MC.Pile
 local RaidCfg = Config.Rocket
+
+type Pile = {
+	parent: Instance, -- ที่ที่กองหินอยู่ (ไว้วางกองหินใหม่ตอนเริ่มภารกิจ)
+	template: Instance, -- สำเนาสภาพสมบูรณ์ (ไม่อยู่ในฉาก)
+	instance: Instance, -- กองหินที่อยู่ในฉากตอนนี้
+	parts: { BasePart },
+	center: Vector3,
+	radius: number, -- รัศมีกองหินแนวราบ (ไว้คำนวณจุดที่ลิงโผล่)
+}
 
 type Nest = {
 	index: number,
@@ -25,6 +37,9 @@ type Nest = {
 	alert: boolean, -- รังตื่นตัว (เห็นไกลขึ้น)
 	locked: boolean, -- เรียกพวกไม่ได้อีก (ฆ่าลิงปกติหมดก่อนครบ 10 วิแรก)
 	nextReinforceAt: number,
+	pile: Pile?, -- กองหินของรัง (nil = ไม่พบ ใช้พฤติกรรมเดิม)
+	broken: boolean, -- กองหินแตกแล้ว: รังนี้เกิดลิงไม่ได้จนเริ่มภารกิจใหม่
+	blastHits: number, -- ถูกระเบิดไปแล้วกี่ครั้ง
 }
 
 type MonkeyRec = {
@@ -173,11 +188,141 @@ local function removeRecord(rec: MonkeyRec)
 	end
 end
 
+-- ===== กองหินรัง =====
+
+local function collectPileParts(inst: Instance): { BasePart }
+	local parts: { BasePart } = {}
+	if inst:IsA("BasePart") then
+		table.insert(parts, inst)
+	end
+	for _, d in inst:GetDescendants() do
+		if d:IsA("BasePart") then
+			table.insert(parts, d)
+		end
+	end
+	return parts
+end
+
+local pileFolderWaited = false -- รอโฟลเดอร์ MapObjects ครั้งเดียว (ไม่รอซ้ำทุกรัง)
+
+local function findPileInstance(index: number): Instance?
+	local mapFolder = Workspace:FindFirstChild(Config.Map.ObjectsFolderName)
+	if mapFolder == nil and not pileFolderWaited then
+		pileFolderWaited = true
+		mapFolder = Workspace:WaitForChild(Config.Map.ObjectsFolderName, 5)
+	end
+	if mapFolder == nil then
+		return nil
+	end
+	local name = PC.NamePrefix .. index
+	local group = mapFolder:FindFirstChild(PC.FolderName)
+	local found = if group ~= nil then group:FindFirstChild(name) else nil
+	if found == nil then
+		found = mapFolder:FindFirstChild(name)
+	end
+	return found
+end
+
+-- ผูกกองหินกับรัง: ยึดก้อนหินให้นิ่ง (ไม่ไหลตามเนิน) แล้วเก็บสำเนาไว้วางใหม่ตอนเริ่มภารกิจ
+local function bindPile(nest: Nest, inst: Instance)
+	local parent = inst.Parent
+	local parts = collectPileParts(inst)
+	if parent == nil or #parts == 0 then
+		warn(
+			"[Monkeys] กองหินของรัง "
+				.. nest.index
+				.. " ไม่มี Part ข้างใน — ใช้พฤติกรรมเดิม"
+		)
+		return
+	end
+	local sum = Vector3.zero
+	for _, part in parts do
+		part.Anchored = true
+		sum += part.Position
+	end
+	local center = sum / #parts
+	local radius = 0
+	for _, part in parts do
+		radius = math.max(radius, horizontalDistance(part.Position, center) + math.max(part.Size.X, part.Size.Z) / 2)
+	end
+	nest.pile = {
+		parent = parent,
+		template = inst:Clone(),
+		instance = inst,
+		parts = parts,
+		center = center,
+		radius = radius,
+	}
+end
+
+-- จุดที่ลิงโผล่: วงแหวนรอบกองหิน (nil = รังนี้ไม่มีกองหิน)
+local function pileSpawnPoint(nest: Nest): Vector3?
+	local pile = nest.pile
+	if pile == nil then
+		return nil
+	end
+	local a = rng:NextNumber(0, math.pi * 2)
+	local r = pile.radius + rng:NextNumber(PC.SpawnRingMin, PC.SpawnRingMax)
+	return Vector3.new(pile.center.X + math.cos(a) * r, nest.position.Y, pile.center.Z + math.sin(a) * r)
+end
+
+-- กองหินแตก: ปลดเชื่อม ปล่อยก้อนหินกระเด็น แล้วให้หายไปเอง
+local function breakPile(nest: Nest)
+	if nest.broken then
+		return
+	end
+	nest.broken = true
+	local pile = nest.pile
+	if pile == nil then
+		return
+	end
+	for _, d in pile.instance:GetDescendants() do
+		if d:IsA("WeldConstraint") then
+			d:Destroy()
+		end
+	end
+	for _, part in pile.parts do
+		if part.Parent ~= nil then
+			local a = rng:NextNumber(0, math.pi * 2)
+			part.Anchored = false
+			part.AssemblyLinearVelocity =
+				Vector3.new(math.cos(a) * PC.ScatterSpeed, PC.ScatterUp, math.sin(a) * PC.ScatterSpeed)
+			part.AssemblyAngularVelocity =
+				Vector3.new(rng:NextNumber(-8, 8), rng:NextNumber(-8, 8), rng:NextNumber(-8, 8))
+			pcall(function()
+				part:SetNetworkOwner(nil)
+			end)
+			Debris:AddItem(part, PC.DebrisSeconds)
+		end
+	end
+end
+
+-- เริ่มภารกิจใหม่: ล้างเศษหิน วางกองหินสมบูรณ์กลับมา รังเกิดลิงได้อีก
+local function restorePile(nest: Nest)
+	local wasBroken = nest.broken
+	nest.broken = false
+	nest.blastHits = 0
+	local pile = nest.pile
+	if pile == nil or not wasBroken then
+		return
+	end
+	pile.instance:Destroy()
+	local fresh = pile.template:Clone()
+	fresh.Parent = pile.parent
+	pile.instance = fresh
+	pile.parts = collectPileParts(fresh)
+end
+
 -- raidPoint ไม่ว่าง = ลิงบุก (ไม่นับโควตาเรียกพวกของรัง) · คืน true ถ้าเกิดจริง (เพดาน MaxTotal เต็ม = false)
 local function spawnMonkey(nest: Nest, isReinforcement: boolean, x: number, z: number, raidPoint: Vector3?): boolean
 	local folder = monkeyFolder
-	if folder == nil or aliveCount >= MC.MaxTotal then
+	if folder == nil or aliveCount >= MC.MaxTotal or nest.broken then
 		return false
+	end
+	-- มีกองหิน: ลิงโผล่จากวงรอบกองหิน (ไม่ว่าจะเกิดตอนเริ่มภารกิจ ถูกเรียกพวก หรือบุก)
+	local pilePoint = pileSpawnPoint(nest)
+	if pilePoint ~= nil then
+		x, z = pilePoint.X, pilePoint.Z
 	end
 	local y = groundY(x, z, nest.position.Y) + 3
 	local angle = rng:NextNumber(0, math.pi * 2)
@@ -215,6 +360,9 @@ local function spawnMonkey(nest: Nest, isReinforcement: boolean, x: number, z: n
 
 	model.Parent = folder
 	CollectionService:AddTag(model, "Monkey")
+	if pilePoint ~= nil then
+		humanoid.Jump = true -- กระโดดออกจากกองหิน
+	end
 	-- ให้เซิร์ฟเวอร์คุมฟิสิกส์ ไม่ให้ client คนไหนเป็นเจ้าของ (กันโกง)
 	pcall(function()
 		root:SetNetworkOwner(nil)
@@ -289,7 +437,7 @@ end
 
 local function processNests(now: number)
 	for _, nest in nests do
-		if nest.attacked and not nest.locked and nest.reinforcedTotal < MC.ReinforceMaxPerNest then
+		if nest.attacked and not nest.locked and not nest.broken and nest.reinforcedTotal < MC.ReinforceMaxPerNest then
 			if now >= nest.nextReinforceAt then
 				nest.nextReinforceAt = now + MC.ReinforceIntervalSeconds
 				nest.reinforceCalls += 1
@@ -515,7 +663,7 @@ local function loadNests()
 					.. " ใน MapMarkers — ข้ามรังนี้"
 			)
 		else
-			table.insert(nests, {
+			local nest: Nest = {
 				index = i,
 				position = position,
 				aliveBase = 0,
@@ -525,7 +673,26 @@ local function loadNests()
 				alert = false,
 				locked = false,
 				nextReinforceAt = 0,
-			})
+				pile = nil,
+				broken = false,
+				blastHits = 0,
+			}
+			table.insert(nests, nest)
+			local pileInst = findPileInstance(i)
+			if pileInst ~= nil then
+				bindPile(nest, pileInst)
+			else
+				warn(
+					"[Monkeys] ไม่พบกองหินของรัง "
+						.. i
+						.. " (MapObjects."
+						.. PC.FolderName
+						.. "."
+						.. PC.NamePrefix
+						.. i
+						.. ") — ลิงเกิดรอบจุดรังแบบเดิม"
+				)
+			end
 		end
 	end
 end
@@ -599,15 +766,22 @@ function Monkeys.spawnRaid(position: Vector3, count: number): number
 	if not started or #nests == 0 or type(count) ~= "number" or count < 1 then
 		return 0
 	end
-	local nearest: Nest = nests[1]
-	local nearestDist = horizontalDistance(nearest.position, position)
+	-- เลือกเฉพาะรังที่กองหินยังไม่แตก (รังที่แตกแล้วเกิดลิงไม่ได้) · แตกครบทุกรัง = ไม่มีลิงบุก
+	local nearestOrNil: Nest? = nil
+	local nearestDist = math.huge
 	for _, nest in nests do
-		local d = horizontalDistance(nest.position, position)
-		if d < nearestDist then
-			nearest = nest
-			nearestDist = d
+		if not nest.broken then
+			local d = horizontalDistance(nest.position, position)
+			if d < nearestDist then
+				nearestOrNil = nest
+				nearestDist = d
+			end
 		end
 	end
+	if nearestOrNil == nil then
+		return 0
+	end
+	local nearest: Nest = nearestOrNil
 	local spawned = 0
 	for _ = 1, math.floor(count) do
 		-- เกิดที่ขอบรัง (เหมือนลิงเรียกพวก)
@@ -626,6 +800,35 @@ function Monkeys.spawnRaid(position: Vector3, count: number): number
 		end
 	end
 	return spawned
+end
+
+-- ระเบิดตกที่ position รัศมี radius: กองหินรังที่อยู่ในวงระเบิดถูกนับ 1 ครั้ง ครบ HitsToBreak = แตก · คืนจำนวนกองหินที่แตกครั้งนี้
+function Monkeys.breakNestsInBlast(position: Vector3, radius: number): number
+	if not started or typeof(position) ~= "Vector3" or type(radius) ~= "number" or radius ~= radius or radius <= 0 then
+		return 0
+	end
+	local brokenNow = 0
+	for _, nest in nests do
+		local pile = nest.pile
+		if pile ~= nil and not nest.broken then
+			local hit = false
+			for _, part in pile.parts do
+				local reach = radius + math.max(part.Size.X, part.Size.Y, part.Size.Z) / 2
+				if part.Parent ~= nil and (part.Position - position).Magnitude <= reach then
+					hit = true
+					break
+				end
+			end
+			if hit then
+				nest.blastHits += 1
+				if nest.blastHits >= PC.HitsToBreak then
+					breakPile(nest)
+					brokenNow += 1
+				end
+			end
+		end
+	end
+	return brokenNow
 end
 
 -- สถิติรอบภารกิจนี้ (หน้าสรุปผล) · ฆ่ากี่ตัว / เงินจากการฆ่าที่รอจ่ายตอนจบ
@@ -662,12 +865,18 @@ function Monkeys.resetAll()
 		nest.alert = false
 		nest.locked = false
 		nest.nextReinforceAt = 0
+		restorePile(nest)
 	end
 	spawnBaseMonkeys()
 end
 
 function Monkeys.start()
 	if started then
+		return
+	end
+	-- ปิดระบบลิง (Config.Monkey.Enabled = false): ไม่โหลดรัง ไม่ spawn ไม่รัน AI
+	-- started ยัง false ทำให้ resetAll / spawnRaid / damageMonkey กลายเป็น no-op ปลอดภัย
+	if not MC.Enabled then
 		return
 	end
 	started = true

@@ -12,6 +12,11 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local Remotes = require(script.Parent.Remotes)
 local DataConfig = Config.Data
 
+export type PlayerSettings = {
+	volume: number, -- 0–1
+	hideUI: boolean, -- ซ่อนแถบ HUD ของเมนูหลัก
+}
+
 export type PlayerRecord = {
 	dataVersion: number,
 	money: number,
@@ -21,6 +26,8 @@ export type PlayerRecord = {
 		missionsCompleted: number,
 		monkeysKilled: number,
 	},
+	uiLayout: { [string]: any }?, -- ตำแหน่ง/ขนาดปุ่มบนจอที่ผู้เล่นปรับเอง (nil = ใช้ค่าเริ่มต้น)
+	settings: PlayerSettings?, -- ตั้งค่าของเมนูหลัก (nil = ใช้ค่าเริ่มต้น)
 }
 
 type Session = {
@@ -40,16 +47,27 @@ type Session = {
 
 local PlayerData = {}
 
+-- ปืนที่มีเปลี่ยน (ซื้อใหม่ / โหลดข้อมูลเสร็จ) — Combat ใช้ปรับภาพปืนที่เหน็บ/สะพายบนตัว
+local ownedGunsChangedEvent = Instance.new("BindableEvent")
+PlayerData.OwnedGunsChanged = ownedGunsChangedEvent.Event
+
 -- Studio ใช้ที่เก็บแยกจากเกมจริง (ต่อท้ายชื่อด้วย StudioStoreSuffix) กันข้อมูลทดสอบปนกับข้อมูลผู้เล่นจริง
 local storeName: string = DataConfig.StoreName
 if RunService:IsStudio() then
 	storeName ..= DataConfig.StudioStoreSuffix
 end
-local store = DataStoreService:GetDataStore(storeName)
+-- เรียก GetDataStore ตอนโหลด/เซฟเท่านั้น (ซึ่งครอบ pcall ไว้แล้ว) — ถ้าเรียกตอน require แล้ว Studio ปิด API Services
+-- จะ error ทันทีและล้มทั้งเซิร์ฟเวอร์ · ใช้ได้เหมือน store:UpdateAsync(key, transform) เดิม
+local store = {
+	UpdateAsync = function(_self: any, key: string, transform: any): any
+		return DataStoreService:GetDataStore(storeName):UpdateAsync(key, transform)
+	end,
+}
 local sessions: { [Player]: Session } = {}
 local closing = false
 local dataChanged: RemoteEvent? = nil
 local lastGetMyData: { [Player]: number } = {}
+local lastSaveUiLayout: { [Player]: number } = {}
 
 -- โหมด "เล่นทดสอบไม่เซฟ" เปิดได้เฉพาะใน Studio เท่านั้น
 local STUDIO_UNSAVED: boolean = DataConfig.StudioAllowUnsaved and RunService:IsStudio()
@@ -96,9 +114,67 @@ local function cleanCount(value: any): number
 	return 0
 end
 
+-- ตำแหน่ง/ขนาดปุ่มบนจอ (uiLayout) จาก client — ตรวจทุกค่าก่อนเก็บ กันข้อมูลแปลกปลอม
+-- รูปแบบ: { [ชื่อปุ่ม] = { x, y, s? } } โดย x/y อยู่ใน 0–1 และ s (ขนาด) ใน 0.06–0.45
+-- วนตามรายชื่อปุ่มที่อนุญาต (Config.UiLayout.ButtonNames) เท่านั้น ไม่วนตามที่ client ส่งมา → ชื่ออื่น/ขนาดตารางเกินถูกทิ้งหมด
+local function sanitizeUiLayout(raw: any): { [string]: any }?
+	if type(raw) ~= "table" then
+		return nil
+	end
+	local layoutCfg = Config.UiLayout
+	local cleaned: { [string]: any } = {}
+	local count = 0
+	for _, name in layoutCfg.ButtonNames do
+		local entry = raw[name]
+		if type(entry) ~= "table" then
+			continue
+		end
+		local x = entry.x
+		local y = entry.y
+		if type(x) ~= "number" or x ~= x or type(y) ~= "number" or y ~= y then
+			continue
+		end
+		local ok: { [string]: any } = {
+			x = math.clamp(x, 0, 1),
+			y = math.clamp(y, 0, 1),
+		}
+		local s = entry.s
+		if type(s) == "number" and s == s then
+			ok.s = math.clamp(s, layoutCfg.MinScale, layoutCfg.MaxScale)
+		end
+		cleaned[name] = ok
+		count += 1
+	end
+	if count == 0 then
+		return nil
+	end
+	return cleaned
+end
+
+-- ตั้งค่าของเมนูหลัก (ระดับเสียง / ซ่อนแถบ HUD) — ตรวจชนิด + ช่วงค่าก่อนเก็บ · nil = ไม่ใช่ table
+local function sanitizeSettings(raw: any): PlayerSettings?
+	if type(raw) ~= "table" then
+		return nil
+	end
+	local volume = Config.Settings.DefaultVolume
+	local rawVolume = raw.volume
+	if type(rawVolume) == "number" and rawVolume == rawVolume then
+		volume = math.clamp(rawVolume, 0, 1)
+	end
+	return { volume = volume, hideUI = raw.hideUI == true }
+end
+
 -- ===== การแปลงข้อมูลเก่า =====
 -- migrations[n] = ฟังก์ชันแปลงข้อมูลจากเวอร์ชัน n → n+1 (เพิ่มตรงนี้เมื่อเปลี่ยนรูปแบบข้อมูล)
 local migrations: { [number]: (any) -> any } = {}
+
+-- 1 → 2: เพิ่มฟิลด์ uiLayout (ตำแหน่ง/ขนาดปุ่มบนจอ) และ settings (ตั้งค่าเมนูหลัก)
+-- ข้อมูลเดิมไม่มีฟิลด์เหล่านี้ = ใช้ค่าเริ่มต้น · เงิน/ปืน/ขนมไม่ถูกแตะ
+-- (ผู้เล่นที่เคยเซฟ uiLayout มากับ dataVersion 1 จากเวอร์ชันทดลองใน Studio จะถูกตรวจ sanitizeUiLayout ตอนท้าย migrate)
+migrations[1] = function(raw: any): any
+	raw.dataVersion = 2
+	return raw
+end
 
 -- คืน (ข้อมูลที่แปลงแล้ว, ok) — ok=false เมื่อข้อมูลมาจากเวอร์ชันที่ใหม่กว่าเกมนี้ (ห้ามเซฟทับ)
 function PlayerData.migrate(raw: any): (PlayerRecord?, boolean)
@@ -143,17 +219,23 @@ function PlayerData.migrate(raw: any): (PlayerRecord?, boolean)
 		table.insert(guns, 1, Config.DefaultGunId)
 	end
 	record.ownedGuns = guns
+	record.uiLayout = sanitizeUiLayout(raw.uiLayout)
+	record.settings = sanitizeSettings(raw.settings)
 	return record, true
 end
 
 -- ===== ส่งข้อมูลให้เจ้าของเท่านั้น (ไม่ใช้ Attribute เพราะจะเห็นกันทุกคน) =====
 local function buildPayload(session: Session): { [string]: any }
-	return {
+	local payload: { [string]: any } = {
 		money = session.data.money,
 		snacks = session.data.snacks,
 		ownedGuns = table.clone(session.data.ownedGuns),
 		message = session.message,
 	}
+	if session.data.uiLayout ~= nil then
+		payload.uiLayout = session.data.uiLayout
+	end
+	return payload
 end
 
 local function pushToOwner(session: Session)
@@ -412,6 +494,7 @@ local function onPlayerAdded(player: Player)
 	end
 	session.loaded = true
 	pushToOwner(session)
+	ownedGunsChangedEvent:Fire(player)
 
 	-- ผู้เล่นออกระหว่างโหลด → เซฟ/ปล่อยล็อกที่นี่
 	if session.leaving then
@@ -424,6 +507,7 @@ end
 
 local function onPlayerRemoving(player: Player)
 	lastGetMyData[player] = nil
+	lastSaveUiLayout[player] = nil
 	local session = sessions[player]
 	if session == nil then
 		return
@@ -457,6 +541,27 @@ function PlayerData.init()
 		return buildPayload(session)
 	end
 
+	-- บันทึกตำแหน่ง/ขนาดปุ่มบนจอที่ผู้เล่นปรับเอง (เมนูปรับปุ่มฝั่งมือถือ)
+	local saveUiLayout = Remotes.remoteEvent("SaveUiLayout")
+	saveUiLayout.OnServerEvent:Connect(function(player: Player, layout: any)
+		local now = os.clock()
+		local last = lastSaveUiLayout[player]
+		if last ~= nil and now - last < Config.UiLayout.SaveMinIntervalSeconds then
+			return
+		end
+		lastSaveUiLayout[player] = now
+		local session = sessions[player]
+		if session == nil or not session.loaded or session.leaving then
+			return
+		end
+		local cleaned = sanitizeUiLayout(layout)
+		if cleaned == nil then
+			return
+		end
+		session.data.uiLayout = cleaned
+		markChanged(session)
+	end)
+
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
 	for _, player in Players:GetPlayers() do
@@ -467,13 +572,19 @@ function PlayerData.init()
 	task.spawn(function()
 		while not closing do
 			task.wait(DataConfig.AutosaveSeconds)
-			for _, session in sessions do
-				if session.loaded and session.saveable and not session.leaving and not session.saving then
-					local needRenew = (os.clock() - session.lastSaveClock) >= DataConfig.LockRenewSeconds
-					if session.dirty or needRenew then
-						task.spawn(saveSession, session, false)
+			-- ครอบ xpcall: รอบใดพังครั้งเดียว ลูปเซฟอัตโนมัติต้องไม่ตายถาวร (ข้อมูลผู้เล่นจะไม่ถูกเซฟอีก)
+			local ok, err = xpcall(function()
+				for _, session in sessions do
+					if session.loaded and session.saveable and not session.leaving and not session.saving then
+						local needRenew = (os.clock() - session.lastSaveClock) >= DataConfig.LockRenewSeconds
+						if session.dirty or needRenew then
+							task.spawn(saveSession, session, false)
+						end
 					end
 				end
+			end, debug.traceback)
+			if not ok then
+				warn("[PlayerData] เซฟอัตโนมัติรอบนี้พัง:", err)
 			end
 		end
 	end)
@@ -510,6 +621,88 @@ function PlayerData.get(player: Player): PlayerRecord?
 		return nil
 	end
 	return session.data
+end
+
+-- ตั้งค่าเมนูหลักของผู้เล่น (สำเนา) · ยังโหลดข้อมูลไม่เสร็จ/ไม่เคยตั้ง = ค่าเริ่มต้น
+function PlayerData.getSettings(player: Player): PlayerSettings
+	local session = sessions[player]
+	local saved = if session ~= nil and session.loaded then session.data.settings else nil
+	if saved ~= nil then
+		return { volume = saved.volume, hideUI = saved.hideUI }
+	end
+	return { volume = Config.Settings.DefaultVolume, hideUI = false }
+end
+
+-- เก็บตั้งค่าเมนูหลักจาก client (ตรวจแล้วเก็บเฉพาะ volume/hideUI) · false = ข้อมูลยังไม่พร้อม/เซฟไม่ได้/ค่าผิดรูป
+function PlayerData.setSettings(player: Player, raw: any): boolean
+	local session = sessions[player]
+	if session == nil or not session.loaded or not session.saveable or session.leaving then
+		return false
+	end
+	local clean = sanitizeSettings(raw)
+	if clean == nil then
+		return false
+	end
+	session.data.settings = clean
+	markChanged(session)
+	return true
+end
+
+-- แอดมินตั้งค่าเงิน/ขนม/ปืนของผู้เล่นใหม่ (ฟิลด์ที่ไม่ส่ง = ไม่แตะ) · ตรวจช่วงค่าเองทุกครั้ง ไม่เชื่อผู้เรียก
+-- ปืนต้องเป็นรหัสที่มีใน Config.Guns และมีปืนพกฟรีเสมอ · ใช้ได้เฉพาะเมื่อเซฟคนนี้ได้ (กันตั้งค่าที่ไม่มีวันถูกบันทึก)
+-- คืน nil ถ้าสำเร็จ หรือข้อความภาษาไทยบอกเหตุผลที่ไม่ได้ทำ
+function PlayerData.adminSet(
+	player: Player,
+	fields: { money: number?, snacks: number?, ownedGuns: { string }? }
+): string?
+	local session = sessions[player]
+	if session == nil or not session.loaded then
+		return "ข้อมูลผู้เล่นยังโหลดไม่เสร็จ"
+	end
+	if not PlayerData.canTransact(player) then
+		return "เซฟข้อมูลผู้เล่นคนนี้ไม่ได้ในตอนนี้"
+	end
+	local money = fields.money
+	local snacks = fields.snacks
+	local guns = fields.ownedGuns
+	if money ~= nil and (type(money) ~= "number" or money ~= money or money < 0 or money >= 2 ^ 52) then
+		return "ค่าเงินไม่ถูกต้อง"
+	end
+	if snacks ~= nil and (type(snacks) ~= "number" or snacks ~= snacks or snacks < 0) then
+		return "ค่าขนมไม่ถูกต้อง"
+	end
+	local cleanGuns: { string }? = nil
+	if guns ~= nil then
+		local list: { string } = {}
+		local seen: { [string]: boolean } = {}
+		for _, id in guns do
+			if type(id) ~= "string" or Config.Guns[id] == nil then
+				return "รหัสปืนไม่ถูกต้อง"
+			end
+			if not seen[id] then
+				seen[id] = true
+				table.insert(list, id)
+			end
+		end
+		if not seen[Config.DefaultGunId] then
+			table.insert(list, 1, Config.DefaultGunId)
+		end
+		cleanGuns = list
+	end
+	if money ~= nil then
+		session.data.money = math.floor(money)
+	end
+	if snacks ~= nil then
+		session.data.snacks = math.min(math.floor(snacks), Config.Snacks.MaxStored)
+	end
+	if cleanGuns ~= nil then
+		session.data.ownedGuns = cleanGuns
+	end
+	markChanged(session)
+	if cleanGuns ~= nil then
+		ownedGunsChangedEvent:Fire(player)
+	end
+	return nil
 end
 
 -- ข้อมูลนี้เซฟลง DataStore ได้จริงไหม (false = โหลดพลาด)
@@ -645,6 +838,7 @@ function PlayerData.addGun(player: Player, gunId: string): boolean
 	end
 	table.insert(session.data.ownedGuns, gunId)
 	markChanged(session)
+	ownedGunsChangedEvent:Fire(player)
 	return true
 end
 

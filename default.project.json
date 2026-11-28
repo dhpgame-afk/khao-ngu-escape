@@ -2,8 +2,10 @@
 	"name": "KhaoNguEscape",
 	"tree": {
 		"$className": "DataModel",
+		"$ignoreUnknownInstances": true,
 		"ReplicatedStorage": {
 			"$className": "ReplicatedStorage",
+			"$ignoreUnknownInstances": true,
 			"Shared": {
 				"$path": "src/shared",
 				"$ignoreUnknownInstances": true
@@ -15,18 +17,57 @@
 		},
 		"ServerScriptService": {
 			"$className": "ServerScriptService",
+			"$ignoreUnknownInstances": true,
 			"Server": {
 				"$path": "src/server",
 				"$ignoreUnknownInstances": true
+			},
+			"AmmoCrates": {
+				"$path": "src/serverExtra/AmmoCrates.server.luau"
+			},
+			"LobbyManager": {
+				"$path": "src/serverExtra/LobbyManager.server.luau"
+			},
+			"SettingsService": {
+				"$path": "src/serverExtra/SettingsService.server.luau"
+			},
+			"ExchangeDefaults": {
+				"$path": "src/retired/ExchangeDefaults.server.luau"
 			}
 		},
 		"StarterPlayer": {
 			"$className": "StarterPlayer",
+			"$ignoreUnknownInstances": true,
 			"StarterPlayerScripts": {
 				"$className": "StarterPlayerScripts",
+				"$ignoreUnknownInstances": true,
 				"Client": {
 					"$path": "src/client",
 					"$ignoreUnknownInstances": true
+				},
+				"LobbyClient": {
+					"$path": "src/clientExtra/LobbyClient.client.luau"
+				},
+				"WallSettingsClient": {
+					"$path": "src/clientExtra/WallSettingsClient.client.luau"
+				},
+				"GameAudioClient": {
+					"$path": "src/clientExtra/GameAudioClient.client.luau"
+				},
+				"ExchangeAudio": {
+					"$path": "src/clientExtra/ExchangeAudio.client.luau"
+				},
+				"ExchangeUi": {
+					"$path": "src/retired/ExchangeUi.client.luau"
+				},
+				"SurvivalUi": {
+					"$path": "src/retired/SurvivalUi.client.luau"
+				},
+				"LobbyHub": {
+					"$path": "src/retired/LobbyHub.client.luau"
+				},
+				"HarnessPickupVisibility": {
+					"$path": "src/retired/HarnessPickupVisibility.client.luau"
 				}
 			}
 		}

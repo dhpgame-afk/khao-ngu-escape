@@ -39,6 +39,7 @@ local fuseEmitters: { ParticleEmitter } = {}
 local thrustEmitters: { ParticleEmitter } = {}
 local tied: { [Player]: TieRecord } = {}
 local spotOwner: { [number]: Player } = {}
+local circle: Part? = nil -- วงกลมเรืองแสงบอกโซนยืนมัดตัวอัตโนมัติรอบบั้งไฟ
 
 -- ค่าภาพล้วน ๆ (ไม่กระทบกติกา)
 local SPARK_COLOR = ColorSequence.new(Color3.fromRGB(255, 220, 120), Color3.fromRGB(255, 110, 30))
@@ -656,6 +657,30 @@ function Rocket.setLit(lit: boolean)
 end
 
 -- ควัน/เปลวไฟใต้ฐาน
+-- วงกลมรอบบั้งไฟ (โซนยืนมัดตัวอัตโนมัติ): สร้างครั้งแรกที่เปิดโชว์ · ปิดด้วยโปร่งใสเต็ม
+function Rocket.setCircleVisible(visible: boolean)
+	local activeModel = model
+	if activeModel == nil or activeModel.Parent == nil then
+		return
+	end
+	if circle == nil or circle.Parent == nil then
+		circle = addPart(
+			activeModel,
+			"TieCircle",
+			Enum.PartType.Cylinder,
+			Vector3.new(0.2, RC.CircleRadius * 2, RC.CircleRadius * 2),
+			CFrame.new(homePosition.X, homePosition.Y + BC.DeckHeight + 0.15, homePosition.Z) * UPRIGHT,
+			RC.CircleColor,
+			Enum.Material.Neon,
+			false
+		)
+	end
+	local activeCircle = circle
+	if activeCircle ~= nil then
+		activeCircle.Transparency = if visible then RC.CircleTransparency else 1
+	end
+end
+
 function Rocket.setThrust(on: boolean)
 	setEmitters(thrustEmitters, on)
 end
@@ -702,6 +727,7 @@ function Rocket.reset()
 	spotOwner = {}
 	Rocket.setLit(false)
 	Rocket.setThrust(false)
+	Rocket.setCircleVisible(false)
 	local activeFlyer = flyer
 	if activeFlyer ~= nil and activeFlyer.Parent ~= nil then
 		activeFlyer:PivotTo(homeCFrame)

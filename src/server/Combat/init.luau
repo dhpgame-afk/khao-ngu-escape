@@ -22,6 +22,7 @@ local SLOT_GUN = 1
 local SLOT_FIRECRACKER = 2
 local SLOT_BROOM = 3
 local MONKEY_TAG = "Monkey"
+local CRATE_TAG = "AmmoCrate" -- กล่องไม้เติมประทัด (โดนความเสียหายครบ 50 = ประทัดในกล่องระเบิดตาม)
 
 type Loadout = {
 	character: Model,
@@ -126,6 +127,9 @@ local function ammoOf(loadout: Loadout, gun: Config.GunDef): number
 	return ammo
 end
 
+-- ปืนในมือ: นิยามจริงอยู่หลัง pushState (ส่วนภาพปืน) จึงประกาศล่วงหน้าให้เรียกได้
+local syncGun: (player: Player, loadout: Loadout, gun: Config.GunDef?) -> ()
+
 local function pushState(player: Player, loadout: Loadout)
 	local event = stateEvent
 	if event == nil or player.Parent ~= Players then
@@ -145,6 +149,8 @@ local function pushState(player: Player, loadout: Loadout)
 		reloadEndsAt = reloadEnds, -- เวลาเซิร์ฟเวอร์ (GetServerTimeNow) · 0 = ไม่ได้เปลี่ยนแม็ก
 		carrying = loadout.carrying,
 	})
+	-- ปืนในมือตรงกับช่อง/รุ่นปืนล่าสุดทุกครั้งที่ส่งสถานะ (เปลี่ยนช่อง/เปลี่ยนรุ่น/เกิดใหม่ ก็ผ่านจุดนี้)
+	syncGun(player, loadout, gun)
 end
 
 local function cancelReload(loadout: Loadout)
@@ -166,10 +172,14 @@ local function canAct(player: Player): Loadout?
 	if PlayerHealth.getState(player) ~= "Alive" then
 		return nil
 	end
-	-- กันโกง: ต้นกระสุนอ่านจากหัวที่ client คุมฟิสิกส์ — หัวห่างตัว (HumanoidRootPart) เกินปกติ = ปฏิเสธ
+	-- ต้องมีหัวและตัว (ไม่งั้นไม่มีต้นกระสุน) · ส่วน "หัวห่างตัวเกินปกติ" เป็นตัวกันโกง เปิดเมื่อ Config.AntiCheat.Enabled เท่านั้น
 	local head = headPosition(loadout.character)
 	local root = rootPart(loadout.character)
-	if head == nil or root == nil or (head - root.Position).Magnitude > Config.AntiCheat.MaxHeadOffset then
+	if
+		head == nil
+		or root == nil
+		or (Config.AntiCheat.Enabled and (head - root.Position).Magnitude > Config.AntiCheat.MaxHeadOffset)
+	then
 		if Config.Debug.AntiCheat then
 			warn(
 				"[AntiCheat] หัวห่างตัวผิดปกติ ปฏิเสธการกระทำ:",
@@ -185,6 +195,8 @@ end
 -- สร้าง/ลบที่เซิร์ฟเวอร์ ทุกคนจึงเห็นตรงกัน · เป็นภาพล้วน ๆ ไม่ชน ไม่หนัก ไม่ถูก raycast (ไม่กระทบการคิดโดน)
 
 local BROOM_FOLDER_NAME = "HeldBroom"
+local GUN_FOLDER_NAME = "HeldGun"
+local HOLSTER_FOLDER_NAME = "HolsterGuns" -- ปืนที่เหน็บ/สะพายบนตัว (ภาพล้วน ๆ)
 
 -- พิมพ์ดีบักฟาดไม้กวด (เปิด/ปิดที่ Config.Debug.BroomSwing)
 local function debugBroom(message: string)
@@ -300,6 +312,214 @@ local function syncBroom(player: Player, loadout: Loadout)
 	end
 end
 
+-- ===== ภาพปืนในมือ =====
+-- สร้าง/ลบที่เซิร์ฟเวอร์ ทุกคนจึงเห็นตรงกัน · เป็นภาพล้วน ๆ ไม่ชน ไม่หนัก ไม่ถูก raycast (ไม่กระทบการคิดโดน)
+
+local function removeGun(character: Model)
+	local existing = character:FindFirstChild(GUN_FOLDER_NAME)
+	if existing ~= nil then
+		existing:Destroy()
+	end
+end
+
+-- ประกอบชิ้นส่วนปืน (ตัวปืน/ด้าม/ลำกล้อง/ซอง) ใส่ใน folder · ใช้ร่วมกันทั้งปืนในมือและปืนที่เหน็บ/สะพายบนตัว
+-- anchor = ชิ้นส่วนของตัวละครที่ปืนเชื่อมอยู่ · anchorOffset = CFrame ของ "จุดจับบนตัวปืน" เทียบกับ anchor
+local function buildGunParts(def: Config.GunVisualDef, folder: Folder, anchor: BasePart, anchorOffset: CFrame)
+	-- จุดจับบนตัวปืน = ตอนบนของด้าม
+	local handWeld = Instance.new("Weld")
+	handWeld.Name = "HandWeld"
+	handWeld.Part0 = anchor
+	handWeld.Part1 = nil -- ใส่ตอนสร้าง Body เสร็จ
+	handWeld.C0 = anchorOffset
+	handWeld.C1 = CFrame.new(0, -(def.BodySize.Y / 2 + def.GripSize.Y * 0.15), def.BodySize.Z / 2 - def.GripSize.Z / 2)
+
+	local body = makeVisualPart("Body", def.BodySize, def.BodyColor, Enum.Material.Metal)
+	body.CFrame = anchor.CFrame * handWeld.C0 * handWeld.C1:Inverse()
+	handWeld.Part1 = body
+	handWeld.Parent = body
+
+	-- ด้ามปืน: ห้อยลงจากด้านล่าง-หลังของตัวปืน
+	local grip = makeVisualPart("Grip", def.GripSize, def.GripColor, Enum.Material.Wood)
+	local gripWeld = Instance.new("Weld")
+	gripWeld.Name = "GripWeld"
+	gripWeld.Part0 = body
+	gripWeld.Part1 = grip
+	gripWeld.C0 =
+		CFrame.new(0, -(def.BodySize.Y / 2 + def.GripSize.Y / 2 - 0.1), def.BodySize.Z / 2 - def.GripSize.Z / 2)
+	grip.CFrame = body.CFrame * gripWeld.C0
+	gripWeld.Parent = grip
+
+	-- ลำกอก: ยื่นไปข้างหน้าจากตัวปืน (ซ้อนกันนิดให้ดูแน่น)
+	local barrel = makeVisualPart(
+		"Barrel",
+		Vector3.new(def.BarrelThickness, def.BarrelThickness, def.BarrelLength),
+		def.BarrelColor,
+		Enum.Material.Metal
+	)
+	local barrelWeld = Instance.new("Weld")
+	barrelWeld.Name = "BarrelWeld"
+	barrelWeld.Part0 = body
+	barrelWeld.Part1 = barrel
+	barrelWeld.C0 = CFrame.new(0, 0, -(def.BodySize.Z / 2 + def.BarrelLength / 2 - 0.15))
+	barrel.CFrame = body.CFrame * barrelWeld.C0
+	barrelWeld.Parent = barrel
+
+	-- ซองกระสุน (ถ้ารุ่นนั้นมี): ห้อยใต้ตัวปืน ด้านหน้าด้าม
+	if def.MagazineSize ~= nil then
+		local mag =
+			makeVisualPart("Magazine", def.MagazineSize, def.MagazineColor or def.BodyColor, Enum.Material.Metal)
+		local magWeld = Instance.new("Weld")
+		magWeld.Name = "MagazineWeld"
+		magWeld.Part0 = body
+		magWeld.Part1 = mag
+		magWeld.C0 = CFrame.new(0, -(def.BodySize.Y / 2 + def.MagazineSize.Y / 2 - 0.1), -def.BodySize.Z * 0.15)
+		mag.CFrame = body.CFrame * magWeld.C0
+		magWeld.Parent = mag
+		mag.Parent = folder
+	end
+
+	grip.Parent = folder
+	barrel.Parent = folder
+	body.Parent = folder
+end
+
+-- ภาพปืน: ตัวปืน (Body) เชื่อมกับมือขวา · ด้ามห้อยลงด้านหลัง (-Y / +Z) · ลำกลอกยื่นไปข้างหน้า (-Z)
+-- รูปทรง/สีของแต่ละรุ่นอ่านจาก Config.GunVisual.Guns
+local function attachGun(character: Model, gunId: string)
+	local visuals = Config.GunVisual
+	local def = visuals.Guns[gunId]
+	if def == nil then
+		return
+	end
+	removeGun(character) -- เปลี่ยนรุ่นปืน = สร้างใหม่ให้ตรงรุ่น
+	local hand = character:FindFirstChild("RightHand") -- R15
+	local gripOffset = visuals.GripOffsetR15
+	if hand == nil then
+		hand = character:FindFirstChild("Right Arm") -- R6
+		gripOffset = visuals.GripOffsetR6
+	end
+	if hand == nil or not hand:IsA("BasePart") then
+		return
+	end
+
+	local folder = Instance.new("Folder")
+	folder.Name = GUN_FOLDER_NAME
+	folder:SetAttribute("GunId", gunId)
+	-- เอียงปากลำกอกขึ้นตาม TiltDegrees (ตอนแขนห้อยลง)
+	buildGunParts(def, folder, hand, CFrame.new(gripOffset) * CFrame.Angles(math.rad(visuals.TiltDegrees), 0, 0))
+	folder.Parent = character
+end
+
+-- ===== ปืนที่เหน็บ/สะพายบนตัว (ภาพล้วน ๆ) =====
+-- โชว์ปืนที่ผู้เล่น "มี" แต่ไม่ได้ถืออยู่ในมือ: ปืนพกเหน็บเอว · ปืนยาวสะพายหลังไขว้กัน
+-- ตำแหน่ง/มุมอ่านจาก Config.GunVisual.Holster · ทุกคนเห็นตรงกัน (สร้างที่เซิร์ฟเวอร์) · ไม่กระทบการคิดโดน
+
+-- ชิ้นส่วนที่ปืนเหน็บเกาะ: "Waist" = เอว (R15 LowerTorso) · "Back" = หลัง (R15 UpperTorso) · R6 ใช้ Torso ทั้งคู่
+local function findHolsterAnchor(character: Model, anchorName: string): (BasePart?, boolean)
+	local anchor = if anchorName == "Waist"
+		then character:FindFirstChild("LowerTorso")
+		else character:FindFirstChild("UpperTorso")
+	if anchor ~= nil and anchor:IsA("BasePart") then
+		return anchor, false
+	end
+	local torso = character:FindFirstChild("Torso") -- R6
+	if torso ~= nil and torso:IsA("BasePart") then
+		return torso, true
+	end
+	return nil, false
+end
+
+local function attachHolster(holsterRoot: Folder, character: Model, gunId: string)
+	local visuals = Config.GunVisual
+	local def = visuals.Guns[gunId]
+	local placement = visuals.Holster.Guns[gunId]
+	if def == nil or placement == nil then
+		return
+	end
+	local anchor, isR6 = findHolsterAnchor(character, placement.Anchor)
+	if anchor == nil then
+		return
+	end
+	local offset = placement.Offset
+	if isR6 then
+		offset += visuals.Holster.R6Shift[placement.Anchor] or Vector3.zero
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = gunId
+	-- หมุนปากลำกล้อง: Pitch รอบแกน X (ลบ = ปากชี้ลง · บวก = ชี้ขึ้น) แล้วเอียงในระนาบลำตัวด้วย Roll รอบแกน Z
+	local rotation = CFrame.Angles(0, 0, math.rad(placement.RollDegrees))
+		* CFrame.Angles(math.rad(placement.PitchDegrees), 0, 0)
+	buildGunParts(def, folder, anchor, CFrame.new(offset) * rotation)
+	folder.Parent = holsterRoot
+end
+
+-- ให้ปืนบนตัวตรงกับที่ผู้เล่นมี: ทุกกระบอกที่มี ยกเว้นกระบอกที่ถืออยู่ในมือ (heldGunId) · ยังมีชีวิตเท่านั้น
+local function syncHolsters(player: Player, loadout: Loadout, heldGunId: string?)
+	local character = loadout.character
+	if character.Parent == nil then
+		return
+	end
+	local want: { [string]: boolean } = {}
+	if PlayerHealth.getState(player) == "Alive" then
+		for gunId in Config.GunVisual.Holster.Guns do
+			if gunId ~= heldGunId and PlayerData.hasGun(player, gunId) then
+				want[gunId] = true
+			end
+		end
+	end
+	local existing = character:FindFirstChild(HOLSTER_FOLDER_NAME)
+	if next(want) == nil then
+		if existing ~= nil then
+			existing:Destroy()
+		end
+		return
+	end
+	local root: Folder
+	if existing ~= nil and existing:IsA("Folder") then
+		root = existing
+	else
+		if existing ~= nil then
+			existing:Destroy()
+		end
+		root = Instance.new("Folder")
+		root.Name = HOLSTER_FOLDER_NAME
+		root.Parent = character
+	end
+	for _, child in root:GetChildren() do
+		if want[child.Name] then
+			want[child.Name] = nil -- มีอยู่แล้ว ไม่ต้องสร้างซ้ำ
+		else
+			child:Destroy()
+		end
+	end
+	for gunId in want do
+		attachHolster(root, character, gunId)
+	end
+end
+
+-- ให้ปืนในมือตรงกับสถานะ: ถืออยู่เมื่อเลือกช่องปืนและยังมีชีวิต (ล้ม/ตาย/ช่องอื่น = ลบ · เปลี่ยนรุ่นปืน = สร้างใหม่)
+-- แล้วอัปเดตปืนบนตัวให้เป็นกระบอกที่เหลือ
+syncGun = function(player: Player, loadout: Loadout, gun: Config.GunDef?)
+	local character = loadout.character
+	if character.Parent == nil then
+		return
+	end
+	local wantGun = gun ~= nil and loadout.slot == SLOT_GUN and PlayerHealth.getState(player) == "Alive"
+	local folder = character:FindFirstChild(GUN_FOLDER_NAME)
+	if gun == nil or not wantGun then
+		if folder ~= nil then
+			removeGun(character)
+		end
+		syncHolsters(player, loadout, nil)
+		return
+	end
+	local currentId = if folder ~= nil then folder:GetAttribute("GunId") else nil
+	if folder == nil or currentId ~= gun.id then
+		attachGun(character, gun.id)
+	end
+	syncHolsters(player, loadout, gun.id)
+end
+
 -- ===== หาเป้า / ทำความเสียหาย =====
 
 -- เดินขึ้นจากชิ้นส่วนที่ raycast โดน หาว่าเป็นตัวลิง (Model ติด tag) หรือตัวละครผู้เล่น
@@ -329,7 +549,27 @@ local function damageMonkey(model: Model, amount: number, attacker: Player)
 	end
 end
 
+-- กล่องประทัด: ประกาศล่วงหน้า (นิยามจริงอยู่ส่วนประทัด เพราะเรียก explodeFirecracker ซึ่งก็เรียกกลับ)
+local damageCrate: (crate: BasePart, amount: number, attacker: Player) -> ()
+
+-- เดินขึ้นจากชิ้นที่โดน: อยู่ใต้กล่องไม้เติมประทัด (แอตทริบิวต์ AmmoCrate) ไหม
+local function crateFromHit(inst: Instance): BasePart?
+	local current: Instance? = inst
+	while current ~= nil and current ~= Workspace do
+		if current:IsA("BasePart") and current:GetAttribute("AmmoCrate") == true then
+			return current
+		end
+		current = current.Parent
+	end
+	return nil
+end
+
 local function applyHit(inst: Instance, amount: number, attacker: Player)
+	local crate = crateFromHit(inst)
+	if crate ~= nil then
+		damageCrate(crate, amount, attacker)
+		return
+	end
 	local monkey, victim = resolveHit(inst)
 	if monkey ~= nil then
 		damageMonkey(monkey, amount, attacker)
@@ -474,11 +714,16 @@ end
 
 -- ===== ประทัด =====
 
-local function explodeFirecracker(position: Vector3, attacker: Player)
+-- count = จำนวนประทัดที่ระเบิดพร้อมกัน (ปกติ 1 ลูก · กล่องไม้ = ตามสต็อกในกล่อง)
+-- ยิ่งหลายลูก ยิ่งแรง (ความเสียหายคูณตามจำนวน) และวงระเบิดกว้างขึ้นเล็กน้อย
+local function explodeFirecracker(position: Vector3, attacker: Player, count: number)
+	local n = if count >= 1 then count else 1
+	local radius = Config.Firecracker.Radius + (n - 1) * 2
+	local damage = Config.Firecracker.AreaDamage * n
 	-- ภาพวงระเบิด: Explosion ไม่ทำลายอะไร (BlastPressure 0) ไม่มีเลือด
 	local ex = Instance.new("Explosion")
 	ex.Position = position
-	ex.BlastRadius = Config.Firecracker.Radius
+	ex.BlastRadius = radius
 	ex.BlastPressure = 0
 	ex.DestroyJointRadiusPercent = 0
 	ex.ExplosionType = Enum.ExplosionType.NoCraters
@@ -486,8 +731,91 @@ local function explodeFirecracker(position: Vector3, attacker: Player)
 
 	-- ประทัดโดนผู้ขว้างเองได้ ความเสียหายเท่ากัน · HP หมดจากประทัดตัวเอง → ล้ม (ไม่ใช่ตาย)
 	for _, entry in gatherTargets(attacker, true) do
-		if (entry.position - position).Magnitude <= Config.Firecracker.Radius then
-			damageEntry(entry, Config.Firecracker.AreaDamage, attacker)
+		if (entry.position - position).Magnitude <= radius then
+			damageEntry(entry, damage, attacker)
+		end
+	end
+
+	-- กองหินรังที่อยู่ในวงระเบิด: นับ 1 ครั้ง ครบตามที่ตั้งไว้ = กองหินแตก (รังนั้นเกิดลิงไม่ได้)
+	local ok, err = pcall(function()
+		Monkeys.breakNestsInBlast(position, radius)
+	end)
+	if not ok then
+		warn(
+			"[Combat] ทำลายกองหินรังด้วยระเบิดล้มเหลว:",
+			err
+		)
+	end
+
+	-- กล่องไม้เติมประทัดในวงระเบิด: รับความเสียหายเต็ม ๆ · หมด = ประทัดในกล่องระเบิดตาม (ลูกโซ่ได้)
+	for _, crate in CollectionService:GetTagged(CRATE_TAG) do
+		if crate:IsA("BasePart") and crate.Parent ~= nil then
+			if (crate.Position - position).Magnitude <= radius then
+				damageCrate(crate, damage, attacker)
+			end
+		end
+	end
+end
+
+-- กระจายประทัดที่เหลือจากกล่องที่แตก: พุ่งออกเป็นทิศทางกระจายรอบตัว (แบ่งเท่า ๆ ทั้งวง) แล้วระเบิดใน 0.5 วินาที
+local SCATTER_FUSE_SECONDS = 0.5
+local function scatterFirecrackers(position: Vector3, count: number, attacker: Player)
+	for i = 1, count do
+		local angle = ((i - 1) / count) * math.pi * 2
+		local dir = Vector3.new(math.cos(angle), 0, math.sin(angle))
+		local part = Instance.new("Part")
+		part.Name = "Firecracker"
+		part.Size = Vector3.new(0.5, 0.5, 1.2)
+		part.Color = Color3.fromRGB(210, 40, 40)
+		part.Material = Enum.Material.SmoothPlastic
+		part.CanQuery = false -- ไม่ให้กระสุนชน
+		part.CanTouch = false
+		local launch = (dir + Vector3.new(0, 0.5, 0)).Unit
+		local start = position + Vector3.new(0, 1, 0) -- ยกขึ้นเล็กน้อยไม่ให้จมพื้นตอนเกิด
+		part.CFrame = CFrame.lookAt(start, start + launch)
+		part.AssemblyLinearVelocity = launch * Config.Firecracker.ThrowSpeed
+		part.Parent = Workspace
+		pcall(function()
+			part:SetNetworkOwner(nil)
+		end)
+		task.delay(SCATTER_FUSE_SECONDS, function()
+			if part.Parent == nil then
+				return
+			end
+			local pos = part.Position
+			part:Destroy()
+			explodeFirecracker(pos, attacker, 1)
+		end)
+		Debris:AddItem(part, SCATTER_FUSE_SECONDS + 1)
+	end
+end
+
+-- กล่องไม้เติมประทัดโดนความเสียหาย (ยิง/ระเบิด): สะสมจนหมด 50 = ประทัดในกล่องระเบิดตาม
+-- การระเบิดของกล่องใช้กลไกเดียวกับประทัด (วงระเบิด ทำความเสียหาย ทำลายกองหินรัง และลูกโซ่ไปกล่องข้าง ๆ)
+damageCrate = function(crate: BasePart, amount: number, attacker: Player)
+	if crate.Parent == nil or crate:GetAttribute("CrateExploding") == true then
+		return
+	end
+	local health = crate:GetAttribute("CrateHealth")
+	if type(health) ~= "number" then
+		health = 50
+	end
+	health -= amount
+	if health > 0 then
+		crate:SetAttribute("CrateHealth", health)
+		return
+	end
+	-- ประทัดคงเหลือในกล่อง ณ ตอนแตก: ลูกแรกระเบิดที่กล่องเพื่อกระจายที่เหลือออกเป็นทิศทาง · หมดสต็อก = แตกเฉย ๆ ไม่ระเบิด
+	local stock = crate:GetAttribute("CrateStock")
+	local count = if type(stock) == "number" then math.floor(stock) else 1
+	crate:SetAttribute("CrateExploding", true) -- กันระเบิดซ้ำกล่องเดิม (ลูกโซ่)
+	local position = crate.Position
+	crate:Destroy()
+	if count >= 1 then
+		explodeFirecracker(position, attacker, 1) -- ลูกแรก: ระเบิดที่กล่อง กระจายที่เหลือออก
+		if count > 1 then
+			-- ตัวอย่าง: เหลือ 5 ลูก → ลูกแรกระเบิดที่กล่อง ที่เหลือ 4 ลูกพุ่งออก 4 ทิศ ระเบิดใน 0.5 วินาที
+			scatterFirecrackers(position, count - 1, attacker)
 		end
 	end
 end
@@ -538,7 +866,7 @@ local function onThrow(player: Player, rawDir: any)
 		end
 		local position = part.Position
 		part:Destroy()
-		explodeFirecracker(position, player)
+		explodeFirecracker(position, player, 1)
 	end)
 	Debris:AddItem(part, Config.Firecracker.FuseSeconds + 1)
 
@@ -660,20 +988,27 @@ local function resetLoadout(player: Player, character: Model)
 	}
 	loadouts[player] = loadout
 	removeBroom(character)
+	removeGun(character)
 	pushState(player, loadout)
 
-	-- สถานะเปลี่ยน (ล้ม/ตาย/ชุบ) หรือตัวละครตาย → ให้ไม้กวดในมือตรงกับสถานะ
-	local function resyncBroom()
+	-- สถานะเปลี่ยน (ล้ม/ตาย/ชุบ) หรือตัวละครตาย → ให้อาวุธในมือตรงกับสถานะ
+	local function resyncHeld()
 		if loadouts[player] == loadout then
 			syncBroom(player, loadout)
+			syncGun(player, loadout, currentGun(player, loadout))
 		end
 	end
-	character:GetAttributeChangedSignal("State"):Connect(resyncBroom)
+	character:GetAttributeChangedSignal("State"):Connect(resyncHeld)
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	if humanoid ~= nil then
 		humanoid.Died:Connect(function()
 			if loadouts[player] == loadout then
 				removeBroom(character)
+				removeGun(character)
+				local holsters = character:FindFirstChild(HOLSTER_FOLDER_NAME)
+				if holsters ~= nil then
+					holsters:Destroy()
+				end
 			end
 		end)
 	end
@@ -749,6 +1084,31 @@ function Combat.refillFirecrackers(player: Player)
 	end
 end
 
+-- เติมประทัดจากกล่องไม้: หยิบจากสต็อกกล่อง (ไม่เกินที่กล่องมี) คืนจำนวนที่เติมได้ (0 = กล่องหมด/ผู้เล่นเต็ม)
+function Combat.refillFromCrate(player: Player, crate: BasePart): number
+	local stock = crate:GetAttribute("CrateStock")
+	if type(stock) ~= "number" or stock <= 0 or crate.Parent == nil then
+		return 0
+	end
+	local loadout = loadouts[player]
+	local current = if loadout ~= nil then loadout.firecrackers else (firecrackersLeft[player] or 0)
+	local need = Config.Firecracker.PerPlayer - current
+	if need <= 0 then
+		return 0 -- ผู้เล่นถือครบแล้ว
+	end
+	local give = math.min(need, math.floor(stock))
+	if give <= 0 then
+		return 0
+	end
+	crate:SetAttribute("CrateStock", stock - give)
+	firecrackersLeft[player] = current + give
+	if loadout ~= nil then
+		loadout.firecrackers = current + give
+		pushState(player, loadout)
+	end
+	return give
+end
+
 function Combat.init()
 	stateEvent = Remotes.remoteEvent("CombatState") -- server → เจ้าของ
 	fxEvent = Remotes.remoteEvent("CombatFx") -- server → ทุกคน (เส้นกระสุน)
@@ -764,6 +1124,22 @@ function Combat.init()
 	for _, player in Players:GetPlayers() do
 		setupPlayer(player)
 	end
+	-- ซื้อปืนใหม่/ข้อมูลโหลดเสร็จ → ปืนที่เหน็บ/สะพายบนตัวเปลี่ยนตาม
+	PlayerData.OwnedGunsChanged:Connect(function(player: Player)
+		local loadout = loadouts[player]
+		if loadout ~= nil then
+			-- ปืนที่ถืออยู่ถูกถอน (เช่นแอดมินเอาออก) → สลับไปปืนพก · ส่งสถานะใหม่ให้เจ้าตัว (HUD กระสุน/ปืน) แล้ว pushState ปรับภาพปืนให้เอง
+			if
+				loadout.gunId ~= nil
+				and PlayerData.get(player) ~= nil
+				and not PlayerData.hasGun(player, loadout.gunId)
+			then
+				cancelReload(loadout)
+				loadout.gunId = Config.DefaultGunId
+			end
+			pushState(player, loadout)
+		end
+	end)
 	Players.PlayerRemoving:Connect(function(player: Player)
 		loadouts[player] = nil
 		firecrackersLeft[player] = nil

@@ -1,0 +1,52 @@
+# Candy Trail — 3D delivery and survival game
+
+Players deliver food to the cottage, collect a launch-harness kit, board a protected rocket pod, survive enemy waves during a 60-second countdown, and return to the start checkpoint. Static map structures are editor-visible/editable.
+
+## Current state
+- Main menu, lobby background, teammate status roster, weapon loadout, and fixed-price in-game-cash shop.
+- Food delivery and one-time harness pickup, carrying, combat, health, enemy waves, rocket pod, countdown, and return-to-start checkpoint.
+- Start flow updated so the existing Start button enters active gameplay and dismisses the main menu after start succeeds.
+- No invite action; purchases use earned cash, not Robux or random rewards.
+
+## Assets
+- `ServerStorage.AgentArt.CottageKeeper` — friendly cottage keeper.
+- `ServerStorage.AgentArt.LaunchHarnessKit` — carried reward item.
+- `ReplicatedStorage.AgentAudio.MissionCompleteChime` — delivery success pop.
+- `ReplicatedStorage.AgentAudio.RewardItemChime` — kit reward/pickup cue.
+- `ReplicatedStorage.AgentAudio.HarnessLatchClick` — seat restraint cue.
+- `ReplicatedStorage.AgentAudio.CountdownBeep` — countdown cue.
+- `ReplicatedStorage.AgentAudio.RocketLaunchWhoosh` — launch transition cue.
+
+## Backlog
+- Part 2/10: menu overlay and input state after starting.
+- Part 3/10: lobby readiness and player spawn.
+- Part 4/10: opening mission state/objective.
+- Part 5/10: food delivery and reward handoff.
+- Part 6/10: item pickup, inventory, and mobile controls.
+- Part 7/10: rocket boarding, harness, and countdown.
+- Part 8/10: enemy wave spawning and combat.
+- Part 9/10: health, defeat, respawn, and return to start.
+- Part 10/10: cross-system flow and remaining code errors.
+
+## Turns
+
+### Turn 5
+- User asked to check the menu that stays open; screenshot showed the menu over the gameplay HUD.
+- Read-only review found Start and countdown do not close it; the top-right close button is intended to close it. Live input still needs testing.
+- No game changes made.
+### Turn 6
+- User asked to make the main-menu close button work.
+- Wired the top-right close control to hide the menu overlay while preserving other menu controls and the existing reopen behavior.
+- No outstanding build items reported.
+### Turn 7
+- User asked for teammate status, weapon selection, and shopping on the lobby background.
+- Added a current-server teammate roster, owned-weapon selection, and a fixed-price store using earned in-game cash.
+- Player invitations were replaced with a roster; no social invite action was added.
+### Turn 8
+- User reported delivering food but being unable to pick up the harness.
+- Made the one-time harness pickup available after correct delivery, updated the objective, and enabled pickup using the existing mobile controls.
+- No outstanding build items reported.
+### Turn 9
+- User reported Start Game did not start the game and mentioned a code error; requested a 10-part review one part at a time.
+- Addressed part 1 only: the Start button's transition into active gameplay and closing the menu after success.
+- Parts 2–10 remain in Backlog for later turns.

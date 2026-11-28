@@ -32,6 +32,7 @@ export type Api = {
 
 local MissionHud = {}
 
+local PROMPT_REFRESH_SECONDS = 0.25 -- ทบทวนว่าควรโชว์ปุ่มถวายที่โต๊ะไหมทุกกี่วินาที
 local MAX_BANNER_SECONDS = 10 -- ไม่เชื่อค่าเวลาจากเซิร์ฟเวอร์เกินนี้ (กันค้างจอ)
 
 function MissionHud.start(hud: Hud.Refs): Api
@@ -54,14 +55,15 @@ function MissionHud.start(hud: Hud.Refs): Api
 	local kutiPos: Vector3? = nil
 	local rocketPos: Vector3? = nil
 	local savedSnacks = 0 -- ขนมที่เซฟไว้ในตัว (จาก DataChanged)
+	local missionEndsAt = 0 -- เวลาหมดภารกิจ 15 นาที (เวลาเซิร์ฟเวอร์ · 0 = ไม่ได้นับ)
 
 	local pickupActions: { [string]: ContextAction } = {}
 	local offerAction: ContextAction = { kind = "offer", text = "ถวายอาหาร", itemName = nil }
 	local igniteAction: ContextAction =
 		{ kind = "ignite", text = "จุดชนวนบั้งไฟ", itemName = nil }
+	local untieAction: ContextAction = { kind = "untie", text = "แก้มัด", itemName = nil }
 	local tieAction: ContextAction =
 		{ kind = "tie", text = "มัดตัวขึ้นบั้งไฟ", itemName = nil }
-	local untieAction: ContextAction = { kind = "untie", text = "แก้มัด", itemName = nil }
 	local waitActions: { [number]: ContextAction } = {} -- ปุ่มข้อความล้วน "ยื้อไว้! มัดตัวได้ใน N วิ" (กดแล้วไม่ส่งอะไร) แยกตาม N
 
 	-- ===== อ่านสถานะตัวเอง =====
@@ -205,11 +207,20 @@ function MissionHud.start(hud: Hud.Refs): Api
 		-- 2) ถวายอาหาร: ถือตะกร้า ยังไม่เคยถวาย และอยู่ใกล้พระ
 		if kind == "FoodBasket" then
 			if not offered then
-				-- พระอยู่ใน MapObjects (โฟลเดอร์ถาวร) ไม่ใช่ MissionObjects ที่เก็บของภารกิจ
+				-- ถวายได้ 2 จุด: ที่พระ (MapObjects ถาวร ไม่ใช่ MissionObjects ที่เก็บของภารกิจ) หรือที่โต๊ะบ้านเจ้าของในกุฏิ
 				local mapFolder = Workspace:FindFirstChild(Config.Map.ObjectsFolderName)
 				local monk = if mapFolder ~= nil then mapFolder:FindFirstChild(Config.Monk.Name) else nil
 				local monkPos = if monk ~= nil then pivotPositionOf(monk) else nil
 				if monkPos ~= nil and (monkPos - root.Position).Magnitude <= Config.Monk.OfferRange then
+					return offerAction
+				end
+				local cottage = Workspace:FindFirstChild(Config.Monk.CottageFolderName)
+				local tableModel = if cottage ~= nil then cottage:FindFirstChild(Config.Monk.CottageTableName) else nil
+				local tabletop = if tableModel ~= nil
+					then tableModel:FindFirstChild(Config.Monk.CottageTopName)
+					else nil
+				local tablePos = if tabletop ~= nil then pivotPositionOf(tabletop) else nil
+				if tablePos ~= nil and (tablePos - root.Position).Magnitude <= Config.Monk.OfferRange then
 					return offerAction
 				end
 			end
@@ -370,13 +381,22 @@ function MissionHud.start(hud: Hud.Refs): Api
 			return lastObjText
 		end
 
-		local key = (if offered then "R" else "K") .. meters
+		local timeLeft = if missionEndsAt > 0
+			then math.max(0, math.ceil(missionEndsAt - Workspace:GetServerTimeNow()))
+			else -1
+		local key = (if offered then "R" else "K") .. meters .. "|" .. timeLeft
 		if key ~= lastObjKey then
 			lastObjKey = key
 			local title = if offered
 				then "ไปฐานบั้งไฟ"
 				else "พาตะกร้าไปถวายพระที่กุฏิ"
 			lastObjText = if meters >= 0 then title .. "\nอีก " .. meters .. " ม." else title
+			if timeLeft >= 0 then
+				lastObjText ..= "\nเหลือเวลา " .. math.floor(timeLeft / 60) .. ":" .. string.format(
+					"%02d",
+					timeLeft % 60
+				)
+			end
 		end
 		return lastObjText
 	end
@@ -480,6 +500,22 @@ function MissionHud.start(hud: Hud.Refs): Api
 		hud.setDrop(active and kind ~= "" and ownStateName() ~= "Dead" and not locked)
 	end)
 
+	-- ปุ่มถวายที่โต๊ะในกุฏิ (ProximityPrompt ที่เจ้าของทำใน Studio): เห็นเฉพาะคนที่ถือตะกร้าอยู่และยังไม่ได้ถวาย
+	-- ตั้ง Enabled ฝั่ง client = มีผลเฉพาะเครื่องเรา (เซิร์ฟเวอร์ตรวจเงื่อนไขซ้ำเสมอ ไม่เชื่อ client)
+	task.spawn(function()
+		local cottage = Workspace:WaitForChild(Config.Monk.CottageFolderName, 30)
+		local tableModel = cottage and cottage:WaitForChild(Config.Monk.CottageTableName, 30)
+		local top = tableModel and tableModel:WaitForChild(Config.Monk.CottageTopName, 30)
+		local prompt = top and top:WaitForChild(Config.Monk.CottagePromptName, 30)
+		if prompt == nil or not prompt:IsA("ProximityPrompt") then
+			return
+		end
+		while prompt.Parent ~= nil do
+			prompt.Enabled = active and not offered and heldKind() == "FoodBasket" and ownStateName() == "Alive"
+			task.wait(PROMPT_REFRESH_SECONDS)
+		end
+	end)
+
 	return {
 		onSnapshot = function(snapshot: { [string]: any })
 			local phase = snapshot.phase
@@ -487,6 +523,8 @@ function MissionHud.start(hud: Hud.Refs): Api
 			active = (phaseName == "InMission" or phaseName == "Rocket") and snapshot.inLobby ~= true
 			offered = snapshot.offered == true
 			rocketInfo = if type(snapshot.rocket) == "table" then snapshot.rocket else nil
+			local missionTimerEnds = snapshot.missionEndsAt
+			missionEndsAt = if type(missionTimerEnds) == "number" then missionTimerEnds else 0
 			refreshRocketPanel()
 			local markers = snapshot.markers
 			if type(markers) == "table" then

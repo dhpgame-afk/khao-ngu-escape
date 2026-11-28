@@ -148,6 +148,9 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 		local screenPoint: Vector2
 		if usingTouch then
 			-- ใช้กลางครอสแฮร์จริง (พิกัดเดียวกับ viewport เพราะ Hud ตั้ง IgnoreGuiInset = true)
+			-- AbsolutePosition / GetMouseLocation / ViewportPointToRay ใช้ระบบพิกัดเดียวกัน (ไม่หัก GuiInset ซ้ำ)
+			-- TODO(ต้องลองใน Studio ทั้งคอมและมือถือ): ถ้ากระสุนยังไม่ตรงจุดเล็งเมื่อเปิด OtsCamera (กล้องเลื่อนข้างไหล่)
+			-- ให้แก้ที่ต้นเหตุนั้น (ยิง ray จากกล้องหาจุดเป้า แล้วยิงจากปืนไปจุดนั้น) ไม่ใช่ปรับพิกัดหน้าจอ
 			local ch = hud.crosshair
 			if ch.AbsoluteSize.X > 0 then
 				screenPoint = ch.AbsolutePosition + ch.AbsoluteSize / 2
@@ -155,6 +158,7 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 				screenPoint = camera.ViewportSize / 2
 			end
 		else
+			-- GetMouseLocation ใช้ได้กับ ViewportPointToRay ตรง ๆ (ทั้งคู่ไม่นับ GuiInset)
 			screenPoint = UserInputService:GetMouseLocation()
 		end
 		local ray = camera:ViewportPointToRay(screenPoint.X, screenPoint.Y)
@@ -469,6 +473,9 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 	local lastCrosshair: boolean? = nil
 	local lastProgress: number? = nil
 	local lastProgressText = ""
+	-- ตำแหน่ง crosshair บนจอ: คอม = ตามเมาส์ (จุดที่ใช้คำนวณทิศจริง) · มือถือ = กลางจอ
+	local lastCrossX, lastCrossY = -1, -1
+	local crosshairCentered = true
 
 	RunService.RenderStepped:Connect(function()
 		local character, humanoid = ownCharacter()
@@ -552,6 +559,25 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api): { onData: (p
 		if crosshairVisible ~= lastCrosshair then
 			lastCrosshair = crosshairVisible
 			hud.crosshair.Visible = crosshairVisible
+		end
+
+		-- crosshair ต้องอยู่ที่จุดเล็งจริง: คอมเล็งจากตำแหน่งเมาส์ → crosshair ตามเมาส์
+		-- (ก่อนหน้านี้ crosshair ติดกลางจอแต่ยิงตามเมาส์ กระสุนเลยไม่ตรงจุดเล็ง)
+		-- มือถือเล็งจากกลางจอ → crosshair อยู่กลางจอ
+		-- gui ตั้ง IgnoreGuiInset = true พิกัด GUI จึงตรงกับ GetMouseLocation (ไม่ต้องหัก GuiInset)
+		if usingTouch then
+			if not crosshairCentered then
+				crosshairCentered = true
+				hud.crosshair.Position = UDim2.fromScale(0.5, 0.5)
+			end
+		else
+			crosshairCentered = false
+			local m = UserInputService:GetMouseLocation()
+			local x, y = m.X, m.Y
+			if math.abs(x - lastCrossX) >= 1 or math.abs(y - lastCrossY) >= 1 then
+				lastCrossX, lastCrossY = x, y
+				hud.crosshair.Position = UDim2.fromOffset(x, y)
+			end
 		end
 
 		-- ปุ่มตามสถานการณ์ (ปุ่มเดียว): ชุบเพื่อนที่ล้มอยู่ใกล้ ๆ ก่อน · ไม่มี → ถวายอาหาร/หยิบของ (MissionHud ตัดสิน)

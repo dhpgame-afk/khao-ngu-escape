@@ -1,0 +1,17 @@
+# Build the rocket survival checkpoint
+
+## Current player experience
+The player has a food-delivery mission at the cottage. The current task now continues after delivery; later travel stages are intentionally not part of this checkpoint test.
+
+## Desired player experience
+After the player delivers the required food basket to the cottage table, the friendly ordinary keeper gives a fixed launch-harness kit. The player carries it to the marked rocket and boards an enclosed passenger seat. Use a built-in safety harness to secure the seated character inside the pod; do not tie the character to the outside of a rocket or firework. Boarding starts a clear 60-second countdown. During it, enemies attack in distinct waves. If the player survives to zero, show the launch/transition and return them to the starting point for this checkpoint. If health reaches zero, return them to the start so they can retry. Stop there; later journey steps wait until this part passes.
+
+## Must stay the same
+Keep the existing map, cottage and table, editable static structures, keeper, existing movement/combat/inventory controls, and unrelated gameplay. Keep the keeper a friendly ordinary helper with no religious framing. No title or start screen. The reward is fixed, not random.
+
+## Acceptance
+- Correct food delivery grants one launch-harness kit, with a visible keeper response.
+- Carrying the kit to the rocket exposes a clear boarding action. The character sits inside an enclosed passenger seat and is secured by an in-seat restraint; countdown begins only after boarding.
+- Show a 60-second countdown and wave feedback; enemies attack in distinct waves during the wait.
+- Survive to zero: show a launch/transition and return the character to the start point. Health reaches zero: return to the start for a retry.
+- The checkpoint ends at the start point; no later stage starts. Preserve other map and gameplay controls.
