@@ -95,6 +95,34 @@ if gameTitleLabel and gameTitleLabel:IsA("TextLabel") then
 	gameTitleLabel.Text = Config.GameTitle
 end
 
+-- กันพลาด: ข้อความ "ป่าบ้านนอก" ที่เหลือที่ไหนก็ตามใน LobbyUI (ข้อความเก่าจากผู้ช่วย AI ใน Studio) → ใช้ชื่อเกมจริงแทน
+for _, descendant in screenGui:GetDescendants() do
+	if
+		(descendant:IsA("TextLabel") or descendant:IsA("TextButton"))
+		and string.find(descendant.Text, "ป่าบ้านนอก", 1, true)
+	then
+		descendant.Text = string.gsub(descendant.Text, "ป่าบ้านนอก", Config.GameTitle)
+	end
+end
+
+-- แถบสีน้ำตาลด้านบนจอ (HUD.TopBar: ชื่อเกม + ชื่อผู้เล่น) เจ้าของไม่ต้องการ → ซ่อนแถบและป้ายทั้งหมด
+-- เหลือไว้เฉพาะปุ่มเมนู (MenuButton) เพราะเป็นทางเดียวที่เปิดเมนูหลัก/ตั้งค่าซ้ำได้
+local topBar = hud:FindFirstChild("TopBar")
+if topBar and topBar:IsA("GuiObject") then
+	topBar.BackgroundTransparency = 1
+	topBar.BorderSizePixel = 0
+	for _, child in topBar:GetChildren() do
+		if child == menuButton then
+			continue
+		end
+		if child:IsA("GuiObject") then
+			child.Visible = false
+		elseif child:IsA("UIStroke") or child:IsA("UIGradient") then
+			child.Enabled = false
+		end
+	end
+end
+
 -- ============ ขนาดบนจอเล็ก ============
 -- กระดานเมนูกว้าง 360 × สูง 440 พิกเซล (ตามที่เจ้าของทำ) ล้นจอมือถือแนวนอน → ย่อทั้งกระดานด้วย UIScale ให้พอดีจอ
 local BOARD_WIDTH, BOARD_HEIGHT = 360, 440

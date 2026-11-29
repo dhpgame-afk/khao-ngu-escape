@@ -29,9 +29,13 @@ local SLING_BROWN = Color3.fromRGB(170, 120, 70)
 local MATE_COLOR = Color3.fromRGB(255, 255, 255)
 local MATE_DEAD_COLOR = Color3.fromRGB(130, 130, 130)
 
--- ปุ่ม "โทรเรียกเพื่อน": ขวากลางจอ ใกล้ปุ่มขว้างประทัด (0.76, 0.36) แต่ไม่ทับ · พ้นปุ่มเปลี่ยนแม็ก (0.62, 0.58) และโซนปุ่มกระโดด
-local CALL_BUTTON_CENTER = Vector2.new(0.62, 0.36)
-local CALL_BUTTON_SIZE = 0.19
+-- ปุ่ม "โทรเรียกเพื่อน": ตำแหน่ง/ขนาดเริ่มต้นอยู่ที่ Config.Hud.CallButtonCenter/CallButtonSize (ผู้เล่นย้ายเองได้ในเมนูปรับปุ่ม)
+local CALL_BUTTON_CENTER = Config.Hud.CallButtonCenter
+local CALL_BUTTON_SIZE = Config.Hud.CallButtonSize
+local DIM_TRANSPARENCY = 0.65 -- ปุ่มจางตอนยังไม่มีเพื่อนตาย (ใช้เฉพาะโหมดดีบัก ShowCallButtonAlways)
+local CALL_BAR_WIDTH = 0.2 -- แถบ "กำลังโทร..." (เทียบจอ) วางเหนือปุ่มโทร · ที่ตำแหน่งเริ่มต้นกินช่วง x 0.66–0.86 y ≈ 0.21–0.26 พ้นแผงบั้งไฟ (x 0.20–0.56)
+local CALL_BAR_HEIGHT = 0.045
+local CALL_BAR_GAP = 0.018 -- ช่องว่างระหว่างแถบกับขอบบนของปุ่ม
 local KEY_CALL = Enum.KeyCode.T -- คีย์ลัดบนคอม (มือถือใช้ปุ่มบนจอ)
 
 export type Mate = { userId: number, x: number, z: number, alive: boolean }
@@ -105,7 +109,7 @@ local function sanitize(payload: any): State?
 	}
 end
 
-function RescueUi.start(): Api
+function RescueUi.start(hud: Hud.Refs): Api
 	local player = Players.LocalPlayer
 	local playerGui = player:WaitForChild("PlayerGui")
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -133,21 +137,27 @@ function RescueUi.start(): Api
 	gui.Parent = playerGui
 
 	-- ===== โทรเรียกเพื่อน =====
-	local callButton = Hud.makeButton(gui, "CallFriend", "", CALL_BUTTON_CENTER, CALL_BUTTON_SIZE, true)
+	-- ปุ่มอยู่ใน CombatRoot ของ Hud (เหมือนปุ่มแผนที่) ไม่ใช่ gui "Rescue" นี้ เพื่อให้
+	--   (1) เมนูปรับปุ่ม (ButtonSettings) หาเจอ ย้าย/ปรับขนาด/เซฟได้ · ชื่อ "CallFriend" ต้องตรงกับ Config.UiLayout.ButtonNames
+	--   (2) พิกัด Scale ตรงกับปุ่มอื่น และอยู่ใต้ตัวครอบโหมดแก้ไข (gui นี้ DisplayOrder 3 สูงกว่า Hud ทำให้ลอยทับตัวครอบ ลากไม่ได้)
+	-- CombatRoot ซ่อนตอนอยู่ห้องรอ ซึ่งปุ่มนี้ใช้ไม่ได้อยู่แล้ว
+	local combatRoot = hud.gui:FindFirstChild("CombatRoot")
+	local buttonParent: Instance = if combatRoot ~= nil then combatRoot else hud.gui
+	local callButton = Hud.makeButton(buttonParent, "CallFriend", "", CALL_BUTTON_CENTER, CALL_BUTTON_SIZE, true)
 	callButton.BackgroundColor3 = GREEN
 	callButton.Visible = false
 
 	local callProgressBack = Instance.new("Frame")
 	callProgressBack.Name = "CallProgress"
 	callProgressBack.AnchorPoint = Vector2.new(0.5, 0.5)
-	-- ใต้ป้ายภารกิจ/ข้อความกลางจอ (ล่างสุด y 0.24) · ซ้ายของปุ่มโทร (x 0.57–0.67) · พ้นปุ่มเล็งและป้ายกระสุน
-	callProgressBack.Position = UDim2.fromScale(0.43, 0.29)
-	callProgressBack.Size = UDim2.fromScale(0.24, 0.045)
+	-- อยู่ใน CombatRoot เหมือนปุ่ม (ใต้ตัวครอบโหมดแก้ไข) · ตำแหน่งตามปุ่มทุกเฟรม (ดู render) เพื่อให้ตามปุ่มที่ผู้เล่นย้าย
+	callProgressBack.Position = UDim2.fromScale(CALL_BUTTON_CENTER.X, CALL_BUTTON_CENTER.Y)
+	callProgressBack.Size = UDim2.fromScale(CALL_BAR_WIDTH, CALL_BAR_HEIGHT)
 	callProgressBack.BackgroundColor3 = DARK
 	callProgressBack.BackgroundTransparency = 0.3
 	callProgressBack.BorderSizePixel = 0
 	callProgressBack.Visible = false
-	callProgressBack.Parent = gui
+	callProgressBack.Parent = buttonParent
 	addCorner(callProgressBack, 0.4)
 	local callProgressFill = Instance.new("Frame")
 	callProgressFill.Name = "Fill"
@@ -378,6 +388,9 @@ function RescueUi.start(): Api
 	callButton.Activated:Connect(toggleCall)
 	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 		if not processed and input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == KEY_CALL then
+			if hud.gui:GetAttribute("ButtonEditing") == true then
+				return -- กำลังปรับปุ่ม: ห้ามโทรจริงจากคีย์ลัด
+			end
 			toggleCall()
 		end
 	end)
@@ -514,22 +527,46 @@ function RescueUi.start(): Api
 		local calling = state.callEndsAt > 0
 
 		-- ปุ่มโทร + แถบกำลังโทร
-		local showCall = stage == "None" and ownAlive and (state.waiting > 0 or calling)
-		if setCached("callVisible", showCall) then
+		-- ดีบัก: โชว์ปุ่มเสมอแม้ไม่มีเพื่อนตาย (จาง) ไว้ลองคนเดียว · ปกติโชว์เฉพาะมีคนรอ/กำลังโทร
+		local debugShow = Config.Debug.ShowCallButtonAlways
+		local showCall = stage == "None" and ownAlive and (state.waiting > 0 or calling or debugShow)
+		-- ระหว่างปรับปุ่ม ButtonSettings บังคับให้เห็นอยู่ ห้ามแตะ Visible · ออกจากโหมดแล้วบรรทัดนี้ตัดสินใหม่ทันทีในเฟรมถัดไป
+		-- (ไม่ใช้ cache กับ Visible เพราะโหมดแก้ไขเปลี่ยนค่าไปแล้วโดยที่ cache ไม่รู้)
+		if hud.gui:GetAttribute("ButtonEditing") ~= true and callButton.Visible ~= showCall then
 			callButton.Visible = showCall
 		end
+		local dimmed = not calling and state.waiting == 0
 		local callText = if calling
 			then "ยกเลิกโทร"
 			else "โทรเรียกเพื่อน\n(" .. state.waiting .. ")"
-		if setCached("callText", callText) then
+		if not UserInputService.TouchEnabled then
+			callText ..= " (" .. KEY_CALL.Name .. ")" -- คอม: บอกคีย์ลัด
+		end
+		-- ประเมินทั้งสองตัวแยกกัน (ไม่ใช้ or ที่ตัดลัดวงจรแล้วข้ามการอัปเดต cache ตัวหลัง)
+		local textChanged = setCached("callText", callText)
+		local dimChanged = setCached("callDimmed", dimmed)
+		if textChanged or dimChanged then
 			callButton.Text = callText
 			callButton.BackgroundColor3 = if calling then ORANGE else GREEN
+			callButton.BackgroundTransparency = if dimmed then DIM_TRANSPARENCY else 0.3
 		end
 		local showProgress = stage == "None" and ownAlive and calling
 		if setCached("progressVisible", showProgress) then
 			callProgressBack.Visible = showProgress
 		end
 		if showProgress then
+			-- วางแถบเหนือปุ่มตามตำแหน่ง/ขนาดปัจจุบัน (ผู้เล่นย้ายได้) · บีบไม่ให้ล้นจอ · ถ้าปุ่มอยู่ชิดบนจนไม่มีที่ ให้ไปอยู่ใต้ปุ่มแทน
+			local screen = hud.gui.AbsoluteSize
+			local halfButtonH = callButton.AbsoluteSize.Y / math.max(screen.Y, 1) / 2
+			local buttonPos = callButton.Position
+			local above = buttonPos.Y.Scale - halfButtonH - CALL_BAR_GAP - CALL_BAR_HEIGHT / 2
+			local barY = if above - CALL_BAR_HEIGHT / 2 >= 0.02
+				then above
+				else buttonPos.Y.Scale + halfButtonH + CALL_BAR_GAP + CALL_BAR_HEIGHT / 2
+			callProgressBack.Position = UDim2.fromScale(
+				math.clamp(buttonPos.X.Scale, CALL_BAR_WIDTH / 2, 1 - CALL_BAR_WIDTH / 2),
+				math.clamp(barY, CALL_BAR_HEIGHT / 2, 1 - CALL_BAR_HEIGHT / 2)
+			)
 			local fraction = 1 - (state.callEndsAt - now) / math.max(Config.Player.PhoneCallSeconds, 0.1)
 			callProgressFill.Size = UDim2.fromScale(math.clamp(fraction, 0, 1), 1)
 		end

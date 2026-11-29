@@ -25,7 +25,7 @@ type Def = {
 }
 
 -- ปุ่มที่ปรับตำแหน่งได้ทั้งหมด (ชื่อต้องตรงกับชื่อ Instance ของปุ่ม และตรงกับ Config.UiLayout.ButtonNames)
--- Map = ปุ่มแผนที่ (NavMap สร้างใน CombatRoot) · Jump = ปุ่มกระโดด (Hud สร้างนอก CombatRoot เพื่อให้เห็นในห้องรอ)
+-- Map = ปุ่มแผนที่ (NavMap สร้างใน CombatRoot) · CallFriend = ปุ่มโทรเรียกเพื่อน (RescueUi สร้างใน CombatRoot · โชว์เฉพาะตอนมีเพื่อนตายรอ) · Jump = ปุ่มกระโดด (Hud สร้างนอก CombatRoot เพื่อให้เห็นในห้องรอ)
 local DEFS: { [string]: Def } = {
 	Fire = { label = "ยิง", resizable = true },
 	Aim = { label = "เล็ง", resizable = true },
@@ -36,6 +36,7 @@ local DEFS: { [string]: Def } = {
 	SlotBar = { label = "แถบอาวุธ 1·2·3", resizable = false },
 	Map = { label = "แผนที่", resizable = true },
 	Jump = { label = "กระโดด", resizable = true },
+	CallFriend = { label = "โทรเรียกเพื่อน", resizable = true },
 }
 
 -- ค่าเริ่มต้นตาม Hud.create (ใช้กับปุ่มรีเซ็ต)
@@ -49,6 +50,11 @@ local DEFAULTS: { [string]: { x: number, y: number, s: number? } } = {
 	SlotBar = { x = 0.40, y = 0.98 },
 	Map = { x = Config.NavMap.ButtonCenter.X, y = Config.NavMap.ButtonCenter.Y, s = Config.NavMap.ButtonSize },
 	Jump = { x = Config.Hud.JumpButtonCenter.X, y = Config.Hud.JumpButtonCenter.Y, s = Config.Hud.JumpButtonSize },
+	CallFriend = {
+		x = Config.Hud.CallButtonCenter.X,
+		y = Config.Hud.CallButtonCenter.Y,
+		s = Config.Hud.CallButtonSize,
+	},
 }
 
 local currentGui: ScreenGui? = nil

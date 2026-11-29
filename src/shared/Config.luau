@@ -217,7 +217,7 @@ local Config = {
 		RegenPerSecond = 2, -- TODO(ยังไม่ระบุ): อัตราฟื้นเลือดเอง
 		RegenDelaySeconds = 5, -- TODO(ยังไม่ระบุ): ไม่โดนตีนานเท่าไรถึงเริ่มฟื้น
 		WalkSpeed = 16, -- ความเร็วเดินปกติ (ค่ามาตรฐาน Roblox)
-		AimWalkSpeed = 8, -- ขณะเล็งปืน เดินได้อย่างเดียว (ช้าลง + กระโดดไม่ได้)
+		-- (ความเร็วขณะเล็ง/ย่อง/เดิน/วิ่ง ย้ายไป Config.Movement แล้ว · WalkSpeed ด้านบนเป็นค่าตั้งต้นฝั่งเซิร์ฟเวอร์ ฝั่ง client เจ้าของตัวละครเป็นคนปรับตามระดับจอยสติ๊ก)
 		DownedHealth = 100, -- TODO(ยังไม่ระบุ — ค่าที่ตีความ): "เลือดตอนล้ม" ที่ลิงตีลดได้ หมดแล้วตายทันที
 		DownedWalkSpeed = 5, -- TODO(ยังไม่ระบุ): คนล้มคลานช้ากว่าปกติเท่าไร
 		ReviveRange = 8, -- TODO(ยังไม่ระบุ): ยืนห่างคนล้มไม่เกินกี่ stud ถึงชุบได้
@@ -638,8 +638,44 @@ local Config = {
 	Dodge = {
 		DoubleTapWindowSeconds = 0.35, -- กดกระโดด 2 ครั้งห่างกันไม่เกินนี้ = หลบ
 		CooldownSeconds = 1, -- หลบซ้ำได้ห่างกันอย่างน้อยเท่านี้
-		Speed = 30, -- ความเร็วพุ่ง (ต้องไม่เกิน Player.WalkSpeed × AntiCheat.SpeedMultiplier + AntiCheat.SlackStuds = 35.6 ไม่งั้นโดน AntiTeleport ดึงกลับ)
+		Speed = 30, -- ความเร็วพุ่งแนวนอน (stud/วิ) · ระยะพุ่งรวม ≈ Speed × Seconds = 7.5 stud (ตอนนี้ระบบกันโกง AntiTeleport ปิดอยู่ จึงไม่มีเพดาน · ถ้าเปิด Config.AntiCheat.Enabled กลับมา ต้องให้ Speed ≤ ~35.6 ไม่งั้น AntiTeleport ดึงผู้เล่นกลับ)
 		Seconds = 0.25, -- ระยะเวลาพุ่ง
+		MinTapGapSeconds = 0.06, -- แตะสองครั้งห่างกันน้อยกว่านี้ = อินพุตซ้ำซ้อน ไม่นับเป็นแตะที่ 2
+		MinMoveMagnitude = 0.1, -- MoveDirection ต้องยาวเกินนี้ถึงนับว่ากำลังเดิน (ต่ำกว่านี้ = ยืนนิ่ง พุ่งไปทางที่หันหน้า)
+		ForceMultiplier = 20, -- แรงสูงสุดของตัวพุ่ง = มวลตัวละคร × Speed × ค่านี้ (มากพอชนะแรงเดินของ Humanoid · ลดถ้าพุ่งทะลุ/ดีดแรงเกิน)
+	},
+
+	-- ความเร็วเคลื่อนที่แบบขั้นบันได: ลากจอยซ้ายเลยวงที่ 1 = ย่อง · เลยวงที่ 2 = เดิน · เลยวงที่ 3 = วิ่ง (client เป็นเจ้าของ WalkSpeed ตัวเอง — ดู client/Movement.luau)
+	Movement = {
+		-- ระดับความเร็ว (index = ระดับ 1..3) · Speed หน่วย stud/วิ · ลิงเดินวนรัง 8 / วิ่งไล่ 16 (ย่องหนีลิงไม่ทัน เดินพอ ๆ กัน วิ่งหนีได้)
+		Tiers = {
+			{ Name = "ย่อง", Speed = 8 },
+			{ Name = "เดิน", Speed = 16 },
+			{ Name = "วิ่ง", Speed = 22 },
+		},
+		-- ระยะลากจอยที่ระดับนั้นเริ่ม (สัดส่วนของรัศมีสูงสุดของจอยสติ๊ก 0..1) · ต่ำกว่าวงแรก = ยืนนิ่ง (วงตาย)
+		RingFractions = { 0.25, 0.6, 0.92 },
+		Hysteresis = 0.04, -- อยู่ในระดับหนึ่งแล้ว ต้องลดขนาดต่ำกว่าวงนั้นเกินค่านี้ถึงจะตกลงระดับล่าง (กันสั่นตรงขอบวง)
+		AimSpeeds = { 6, 10 }, -- ขณะเล็งปืน: ย่อง / เดิน เท่านั้น (ลากเลยวงที่ 2 ก็ได้แค่เดิน)
+		CarryMaxTier = 2, -- ถือของ (ตะกร้า/ถุงเงิน/ขนม) ไปได้สูงสุดระดับเดิน
+		IdleTier = 2, -- ตอนยืนนิ่งตั้ง WalkSpeed ตามระดับนี้ (ใช้กับโค้ดอื่นที่อ่าน WalkSpeed เช่น Dodge)
+		-- คอม: ไม่กดอะไร = เดิน · กดค้าง RunKeys = วิ่ง · กดค้าง SneakKeys = ย่อง (ย่องชนะถ้ากดพร้อมกัน)
+		-- RunKeys ถูกดักไว้ไม่ให้ระบบ Shift Lock ของ Roblox ได้รับปุ่ม (กัน Shift สลับโหมดล็อกเมาส์)
+		RunKeys = { Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift },
+		SneakKeys = { Enum.KeyCode.LeftControl, Enum.KeyCode.C },
+		-- วงกลมซ้อนรอบจอยสติ๊กบนมือถือ
+		Ui = {
+			Enabled = true,
+			DefaultRadiusFraction = 1, -- รัศมีสูงสุดตั้งต้น = กี่เท่าของครึ่งขนาดวงจอยสติ๊กของ Roblox (ปรับเองอัตโนมัติจากตำแหน่งปุ่มที่ลาก)
+			ActiveColor = Color3.fromRGB(255, 214, 90),
+			IdleColor = Color3.fromRGB(255, 255, 255),
+			IdleTransparency = 0.8,
+			ActiveTransparency = 0.1,
+			CappedTransparency = 0.93, -- วงที่ใช้ไม่ได้ตอนนี้ (เล็ง/ถือของ)
+			StrokeThickness = 2,
+			LabelTextSize = 14,
+			LabelHoldSeconds = 0.6, -- ป้ายชื่อระดับค้างอยู่นานเท่านี้หลังปล่อยจอยสติ๊ก
+		},
 	},
 
 	Hud = {
@@ -652,6 +688,10 @@ local Config = {
 		JumpButtonCenter = Vector2.new(0.91, 0.82), -- มุมขวาล่าง ตรงที่ปุ่มกระโดดเดิมของ Roblox เคยอยู่ · ไม่ทับปุ่มยิง (0.76, 0.66)
 		JumpButtonSize = 0.18, -- เทียบความสูงจอ (ปุ่มกลม)
 		JumpButtonText = "กระโดด",
+		-- ปุ่ม "โทรเรียกเพื่อน" (RescueUi สร้างใน CombatRoot · ปรับตำแหน่งได้ในเมนูปรับปุ่ม ชื่อปุ่ม "CallFriend") · ค่าเริ่มต้นของปุ่มรีเซ็ตอ่านจากที่นี่
+		-- จุดเดิมของปุ่มขว้างประทัดที่ถูกตัดออก: ไม่ทับปุ่มยิง (0.76, 0.66) / ปุ่มตามสถานการณ์ (0.92, 0.40) / เปลี่ยนแม็ก (0.62, 0.58) / ป้ายเป้าหมายบนกลาง
+		CallButtonCenter = Vector2.new(0.76, 0.36),
+		CallButtonSize = 0.17, -- เทียบความสูงจอ (ปุ่มกลม)
 	},
 
 	-- ท่าทางตัวละคร (ขยับข้อต่อไหล่ด้วยโค้ด ไม่ใช้ animation asset) · ทุกคนในเกมเห็นท่าของกันและกัน
@@ -875,7 +915,7 @@ local Config = {
 
 	-- ตำแหน่ง/ขนาดปุ่มมือถือที่ผู้เล่นจัดเอง (เซฟใน PlayerData.uiLayout) — ชื่อต้องตรงกับปุ่มใน Client/ButtonSettings
 	UiLayout = {
-		ButtonNames = { "Fire", "Aim", "Reload", "Context", "Eat", "Drop", "SlotBar", "Map", "Jump" },
+		ButtonNames = { "Fire", "Aim", "Reload", "Context", "Eat", "Drop", "SlotBar", "Map", "Jump", "CallFriend" },
 		MinScale = 0.06,
 		MaxScale = 0.45,
 		SaveMinIntervalSeconds = 1, -- จำกัดความถี่คำขอเซฟต่อผู้เล่น
@@ -995,7 +1035,9 @@ local Config = {
 	-- ธงดีบัก (ชั่วคราว) — ปิดให้เป็น false ก่อน Publish
 	Debug = {
 		AntiCheat = false, -- พิมพ์เตือนลง Output เมื่อ AntiTeleport ดึงผู้เล่นกลับ/Combat ปฏิเสธเพราะหัวห่างตัว
+		MoveTier = false, -- พิมพ์ระดับความเร็ว/WalkSpeed/ความเร็วจริงของตัวละครลง Output ทุกวินาที (ไว้เช็กว่าความเร็วจริงตรงกับระดับไหม)
 		BroomSwing = false, -- พิมพ์ลง Output ตอนฟาดไม้กวด (ฝั่ง client และ server)
+		ShowCallButtonAlways = false, -- โชว์ปุ่ม "โทรเรียกเพื่อน" ในภารกิจเสมอ (จางเมื่อไม่มีเพื่อนตาย) ไว้ดูตำแหน่ง/ลองกดเล่นคนเดียว · กดแล้วไม่เกิดอะไร (เซิร์ฟเวอร์ยังตรวจเองว่ามีเพื่อนตายรออยู่จริง)
 	},
 }
 

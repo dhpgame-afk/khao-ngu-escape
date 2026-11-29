@@ -405,7 +405,7 @@ function MissionHud.start(hud: Hud.Refs): Api
 	-- บรรทัด 1: มัดแล้ว x/N + ชื่อคนมัด · บรรทัด 2: ถุงเงิน/ขนมขึ้นบั้งไฟแล้วหรือยัง (ใช้ตัวหนังสือ มี/ไม่มี ไม่พึ่งฟอนต์สัญลักษณ์)
 	local rocketPanel = Instance.new("Frame")
 	rocketPanel.Name = "RocketStatus"
-	-- ขอบขวา 0.56 — ไม่ทับปุ่มโทรเรียกเพื่อน (0.62, 0.36) · ขอบซ้าย 0.20 พ้นปุ่มแผนที่ (ซ้ายกลางจอ) และแถบเลือด
+	-- ขอบขวา 0.56 — ไม่ทับปุ่มโทรเรียกเพื่อน (ค่าเริ่มต้น 0.76, 0.36 ขนาด 0.17 · แถบกำลังโทรอยู่เหนือปุ่ม x 0.66–0.86) · ขอบซ้าย 0.20 พ้นปุ่มแผนที่ (ซ้ายกลางจอ) และแถบเลือด
 	rocketPanel.Position = UDim2.fromScale(0.2, 0.245)
 	rocketPanel.Size = UDim2.fromScale(0.36, 0.1)
 	rocketPanel.BackgroundColor3 = Color3.fromRGB(25, 28, 33)

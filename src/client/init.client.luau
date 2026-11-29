@@ -24,7 +24,7 @@ local buttonSettings = ButtonSettings.start(hud)
 local missionHud = MissionHud.start(hud)
 local pose = Pose.start() -- ท่าทางตัวละคร (ถือปืน/ประทัด/เล็ง) ของทุกคน · ต้องมาก่อน Controls
 local controls = Controls.start(hud, missionHud, pose)
-local rescueUi = RescueUi.start()
+local rescueUi = RescueUi.start(hud) -- ปุ่มโทรเรียกเพื่อนอยู่ใน CombatRoot ของ HUD (เมนูปรับปุ่มต้องหาเจอ)
 local navMap = NavMap.start(rescueUi, hud)
 local resultsUi = ResultsUi.start()
 AdminPanel.start() -- แผงแอดมิน (ปุ่มโผล่เฉพาะแอดมิน · เซิร์ฟเวอร์ตรวจสิทธิ์ทุกคำสั่ง)

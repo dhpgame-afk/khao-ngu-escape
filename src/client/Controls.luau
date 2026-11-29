@@ -1,11 +1,12 @@
 --!strict
 -- Controls: ต่อปุ่มบนจอ/คีย์บอร์ด/เมาส์ เข้ากับคำขอไปเซิร์ฟเวอร์ + อัปเดต HUD ทุกเฟรม
 -- client ส่งแค่ "ทิศที่เล็ง" กับคำขอ — เซิร์ฟเวอร์ตัดสินว่าโดนไหม/กระสุนพอไหม/ชุบได้ไหม
--- ปุ่มบนจอ = ทางหลัก (มือถือ) · คีย์บอร์ด: คลิกซ้ายยิง · คลิกขวาเล็ง · R เปลี่ยนแม็ก · 1/2/3 สลับช่อง · G ขว้างประทัด (บนจอไม่มีปุ่มขว้างแยก: เลือกช่อง 2 แล้วกดปุ่มยิง)
+-- ปุ่มบนจอ = ทางหลัก (มือถือ) · คีย์บอร์ด: Shift วิ่ง · Ctrl/C ย่อง (ดู Movement.luau) · คลิกซ้ายยิง · คลิกขวาเล็ง · R เปลี่ยนแม็ก · 1/2/3 สลับช่อง · G ขว้างประทัด (บนจอไม่มีปุ่มขว้างแยก: เลือกช่อง 2 แล้วกดปุ่มยิง)
 --   E = ปุ่มตามสถานการณ์ (กดค้างชุบ / ถวายอาหาร / หยิบของ / จุดชนวนบั้งไฟ / มัดตัวขึ้นบั้งไฟ) · F กินขนม · Q วางของ (สองปุ่มหลังอยู่ใน MissionHud)
 -- ปุ่มตามสถานการณ์ (hud.context) มีปุ่มเดียว เลือกทีละอย่างตามลำดับ: ชุบเพื่อน > ถวายอาหาร > หยิบของ > จุดชนวน/มัดตัวบั้งไฟ
 
 local CollectionService = game:GetService("CollectionService")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -15,8 +16,10 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Hud = require(script.Parent.Hud)
+local Dodge = require(script.Parent.Dodge)
 local Fx = require(script.Parent.Fx)
 local MissionHud = require(script.Parent.MissionHud)
+local Movement = require(script.Parent.Movement)
 local Pose = require(script.Parent.Pose)
 
 local SLOT_GUN = 1
@@ -368,9 +371,15 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api, pose: Pose.Ap
 	-- จึงเขียนทับค่าที่ตั้งจากตัวจับการแตะ/Heartbeat · ต้องตั้งใน RenderStep ลำดับหลัง Input ถึงจะมีผล
 	local jumpHeld = false
 	local jumpTapPending = false -- แตะแล้วแต่ยังไม่ได้ส่งเข้า Humanoid (ให้แตะเร็ว ๆ ไม่หาย)
+	-- กระโจนหลบ: แตะกระโดด 2 ครั้งติด (ปุ่มบนจอตรงนี้ · Space ของคอมดักในโมดูล Dodge เอง) · ถือของอยู่หลบไม่ได้
+	local dodge = Dodge.start(function()
+		-- ไม่หลบตอนถือของ · ตอนปรับปุ่มบนจอ · หรือตอนเมนู Roblox เปิดอยู่
+		return not combat.carrying and hud.gui:GetAttribute("ButtonEditing") ~= true and not GuiService.MenuIsOpen
+	end)
 	Hud.bindHold(hud.jump, function()
 		jumpHeld = true
 		jumpTapPending = true
+		dodge.onJumpTap() -- แตะแรกยังกระโดดปกติ · แตะที่ 2 ภายในเวลา = พุ่งหลบเพิ่ม
 	end, function()
 		jumpHeld = false
 	end)
@@ -389,6 +398,10 @@ function Controls.start(hud: Hud.Refs, missionHud: MissionHud.Api, pose: Pose.Ap
 		if tapped and humanoid.FloorMaterial ~= Enum.Material.Air then
 			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
 		end
+	end)
+	-- ความเร็วเดินแบบขั้นบันได (ย่อง/เดิน/วิ่ง ตามจอยสติ๊ก) · ตอนเล็งเลือกได้แค่ย่อง/เดิน · ตอนถือของสูงสุดระดับเดิน
+	Movement.start(function()
+		return aiming, combat.carrying
 	end)
 	-- กดปุ่มตามสถานการณ์: ชุบ = กดค้าง · ถวาย/หยิบ = กดครั้งเดียว (ส่งเจตนาให้เซิร์ฟเวอร์ตรวจ)
 	local function contextPressed()

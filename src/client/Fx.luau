@@ -34,6 +34,39 @@ function Fx.tracer(origin: Vector3, target: Vector3)
 	Debris:AddItem(part, Config.Combat.TracerSeconds)
 end
 
+-- ฝุ่นฟุ้งเล็ก ๆ ตอนกระโจนหลบ (เห็นเฉพาะเครื่องตัวเอง · ไม่มีเสียง)
+function Fx.dust(position: Vector3)
+	local anchor = Instance.new("Part")
+	anchor.Name = "DodgeDust"
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.CastShadow = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(1, 1, 1)
+	anchor.Position = position
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Enabled = false
+	emitter.Color = ColorSequence.new(Color3.fromRGB(205, 195, 175))
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.4),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.8),
+		NumberSequenceKeypoint.new(1, 2.2),
+	})
+	emitter.Lifetime = NumberRange.new(0.3, 0.5)
+	emitter.Speed = NumberRange.new(3, 6)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.LightEmission = 0
+	emitter.Parent = anchor
+	anchor.Parent = Workspace
+	emitter:Emit(8)
+	Debris:AddItem(anchor, 1)
+end
+
 -- ===== ท่าฟาดไม้กวด (ขยับด้วยโค้ด ไม่ใช้ animation asset) =====
 -- ขยับ 2 ที่พร้อมกัน เพื่อให้เห็นชัดแม้ข้อต่อไหล่ถูกอย่างอื่นทับ:
 --   1) C0 ของข้อต่อไหล่ (Animate script แตะแค่ Transform จึงไม่ชน)
